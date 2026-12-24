@@ -93,7 +93,7 @@ impl Api {
         let logs = self.home.join(".claude/projects");
         let dirs: Vec<PathBuf> = self.last.projects.iter().filter(|p| id.is_empty() || p.id == id).map(|p| logs.join(&p.id)).collect();
         let l = layers(&self.home, &setup);
-        Ok(json!({"limits": limits::set(&l), "saved": limits::saved(&l), "past": limits::past(&dirs, &self.seen)}))
+        Ok(json!({"limits": limits::set(&l), "saved": limits::saved(&l), "first": limits::first(&l), "past": limits::past(&dirs, &self.seen)}))
     }
 
     /// Every session with a setup of its own, and how it is started or continued.

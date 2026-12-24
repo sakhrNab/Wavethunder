@@ -81,7 +81,8 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
   const back = waitsHere ? () => set(forgetOne(drafts, setup, refId(s!))) : waitsAbove ? () => set(forgetOne(drafts, GLOBAL, refId(s!))) : fresh && s ? () => set(flipOne(drafts, setup, s, !on)) : null
   const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, {shared.one ? 'in this session only' : 'waits for Apply'}</small>
     : fresh ? <small className="told"><b>{!on ? 'Went off' : fresh.again ? 'Back' : 'New'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{on && s && e.used === 0 && !e.last_used && <span className={idle ? 'idle' : ''}>, {noUse(seenIn).toLowerCase()}</span>}</small> : null
-  const text = [useOf(e, seenIn), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
+  const blocked = shared.one && !!s && !on && s.choices.length === 0
+  const text = [blocked ? 'blocked in the project' : useOf(e, seenIn), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
   const me = meOf(e)
   const here = picked !== null && same(picked, me)
   const together = e.kind === 'hook' || e.kind === 'memory'
@@ -90,7 +91,7 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
       <div className="thing-lead">
       <button type="button" className="thing-name" aria-current={here || undefined} onClick={() => open(me)}>
         <b>{turn && <i className="turn-sign" aria-hidden="true">{on ? '+' : '−'}</i>}<Name>{name}</Name></b>
-        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${sayState(s, s.inherited)} in global`} now={`${sayState(s, state)} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
+        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${sayState(s, s.inherited)} in global`} now={`${sayState(s, state)} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle && !blocked ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
       </button>
       {back && <Button icon="undo" label={`Undo the change to ${name}`} onClick={back}>Undo</Button>}
       </div>

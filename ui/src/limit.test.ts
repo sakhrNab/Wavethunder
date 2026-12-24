@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { COMPACT, FORCE, LAYERS, type Limit, MODEL, axis, fromSetting, optionsOf, toSetting, valueOf, voiceOf } from './limit'
+import { COMPACT, FORCE, LAYERS, type Limit, MODEL, fromSetting, optionsOf, room, toSetting, valueOf, voiceOf } from './limit'
 import { GLOBAL, type Project, type Switch, flipOne, pick, refName, reset, sayState, stateOf, totals } from './model'
 import { differing, forOne, groundForOne, picksOf, projectForOne, since } from './alone'
 
@@ -26,17 +26,16 @@ test('a limit nobody set is left to Claude Code, also when a global one is taken
 
 test('the buttons of a limit name what holds anyway first, and never twice', () => {
   const labels = (l: Limit, one = false) => optionsOf(l, 'p', {}, one).map((o) => o.label)
-  expect(labels(limit({}))).toEqual(['Usual: 3', '1', '2'])
+  expect(labels(limit({}))).toEqual(['Default: 3', '1', '2'])
   expect(labels(limit({ inherited: '=2' }))).toEqual(['Global: 2', '1'])
   expect(labels(limit({ inherited: '=2' }), true)).toEqual(['Project: 2', '1'])
   expect(labels(limit({ key: MODEL, kind: 'model', usual: null }))).toEqual(['Claude decides', 'Haiku', 'Sonnet', 'Opus', 'Fable'])
-  expect(labels(limit({ key: COMPACT, usual: 400_000, own: '=273000' }))).toEqual(['Usual: 367k', '100k', '150k', '200k', '240k', '300k', '500k', '967k'])
+  expect(labels(limit({ key: COMPACT, usual: 400_000, own: '=273000' }))).toEqual(['Default: 367k', '100k', '150k', '200k', '240k', '300k', '500k', '967k'])
 })
 
-test('the axis ends on a round number, counts whole subagents, and stops at what is possible', () => {
-  expect(axis(976_000, 200_000, 1_000_000)).toEqual({ top: 1_000_000, steps: [200_000, 400_000, 600_000, 800_000, 1_000_000] })
-  expect(axis(7, 8).steps).toEqual([2, 4, 6, 8])
-  expect(axis(0, 8).top).toBe(8)
+test('the axis is the whole room, and only longer where a session was', () => {
+  expect(room(9_000)).toEqual({ top: 1_000_000, steps: [200_000, 400_000, 600_000, 800_000, 1_000_000] })
+  expect(room(1_020_000).top).toBe(1_200_000)
 })
 
 test('for one session the project is the default, and what it blocks for good offers no choice', () => {

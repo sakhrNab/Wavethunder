@@ -56,12 +56,12 @@ mail program (kinds), city lights at night (board), a river seen from above with
     the calm colour, and no button offers to switch it off as unused. What had loaded before is "back", not "new".
 15. An open row keeps its red or green. The first session known is a list, not a change. An edit that was undone and put
     back on one day is told once.
-16. **One session is a place, not a page.** The side says for whom the switches count: every session or one. In one session
-    the same pages show the same things, the bar below has a yellow edge and says so, and nothing there waits for Apply.
+16. **One session is a place, not a page.** One picker in the side says for whom the changes count: every session or one. In one session
+    the same pages show the same things, the bar below says so and how it starts, and nothing there waits for Apply.
     It is told against the project in red and green, with the command that starts it. What the project blocks and a session
     cannot bring back has no switch, and says why.
 17. **A limit is set against what really happened.** Each one stands beside what past sessions did, and says in words whose
-    it is: Claude Code's own, from every project, or set here. A number is only offered where Claude Code takes it.
+    it is where it is not Claude Code's own. The headline and the count follow the line while it is dragged; the axis never moves. A number is only offered where Claude Code takes it.
 
 | Where a change appears | Its lines | Its way back |
 |---|---|---|

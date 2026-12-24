@@ -4,7 +4,7 @@ import { type Drafts, GLOBAL, SPARE, type State, type Switch, above, amount, k, 
 export interface Limit extends Switch { kind: 'number' | 'model' | 'flag'; least?: number; most?: number; /** What Claude Code does by itself, where that is one number. */ usual: number | null }
 /** One past session: how full it got, how often it was compacted, and its subagents. */
 export interface Did { id: string; at: number; peak: number; compactions: number; helpers: number; together: number; layers: number }
-export interface Limits { limits: Limit[]; /** Sizes saved for one model with /autocompact. They come first. */ saved: [model: string, window: number][]; past: { sessions: Did[]; models: Record<string, number> } }
+export interface Limits { limits: Limit[]; /** Sizes saved for one model with /autocompact. They come first. */ saved: [model: string, window: number][]; /** Settings found that decide about compacting before the limit does. */ first: string[]; past: { sessions: Did[]; models: Record<string, number> } }
 
 export const COMPACT = 'autoCompactWindow'
 export const AT_ONCE = 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS'
@@ -13,6 +13,10 @@ export const FORCE = 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE'
 export const LAYERS = 'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH'
 export const COMMAND = 'bashOutputMaxChars'
 export const ANSWER = 'MAX_MCP_OUTPUT_TOKENS'
+
+/** Each of these switches compacting off altogether. */
+const OFF = ['autoCompactEnabled', 'DISABLE_AUTO_COMPACT', 'DISABLE_COMPACT']
+export const switchedOff = (first: readonly string[]) => first.filter((x) => OFF.includes(x))
 
 /** From the lightest to the heaviest. */
 export const MODELS = ['haiku', 'sonnet', 'opus', 'fable'] as const
@@ -45,7 +49,7 @@ const bare = (key: string, s: State) => { const n = fromSetting(key, s); return 
 export function optionsOf(l: Limit, setup: string, drafts: Drafts, one: boolean): { value: string; label: string }[] {
   const up = above(l, setup, drafts)
   const own = ownState(l, setup, drafts)
-  const alone = up !== 'inherit' ? `${one ? 'Project' : l.shared ? 'Team' : 'Global'}: ${bare(l.key, up)}` : l.usual !== null ? `Usual: ${k(usualOf(l)!)}` : 'Claude decides'
+  const alone = up !== 'inherit' ? `${one ? 'Project' : l.shared ? 'Team' : 'Global'}: ${bare(l.key, up)}` : l.usual !== null ? `Default: ${k(usualOf(l)!)}` : 'Claude decides'
   const values: State[] = l.kind === 'model' ? MODELS.map((m): State => `=${m}`) : (PRESETS[l.key] ?? []).map((n) => toSetting(l.key, n))
   // Not twice: what holds anyway is the first button.
   const list = values.filter((v) => v === own || (v !== up && !(up === 'inherit' && l.usual !== null && amount(v) === l.usual)))
@@ -55,11 +59,9 @@ export function optionsOf(l: Limit, setup: string, drafts: Drafts, one: boolean)
 
 export const waits = (l: Limit, setup: string, drafts: Drafts) => drafts[setup]?.[refId(l)] !== undefined || drafts[GLOBAL]?.[refId(l)] !== undefined
 
-/** A round end for the axis, and the marks on the way. `end`: nothing can lie beyond it. */
-export function axis(most: number, fewest: number, end = Infinity): { top: number; steps: number[] } {
-  const need = Math.min(end, Math.max(most * 1.04, fewest))
-  const power = 10 ** Math.floor(Math.log10(need))
-  const step = [0.2, 0.25, 0.5, 1, 2, 2.5].map((x) => x * power).find((x) => need / x <= 6 && (fewest < 1000 ? Number.isInteger(x) : true)) ?? power
-  const top = Math.ceil(need / step) * step
-  return { top, steps: Array.from({ length: Math.round(top / step) }, (_, i) => (i + 1) * step) }
+/** The axis for how full sessions got. Always the whole room, so it never moves under the hand that drags the line. */
+export function room(fullest: number): { top: number; steps: number[] } {
+  const step = 200_000
+  const many = Math.ceil(Math.max(1_000_000, fullest) / step)
+  return { top: many * step, steps: Array.from({ length: many }, (_, i) => (i + 1) * step) }
 }

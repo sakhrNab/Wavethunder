@@ -125,6 +125,19 @@ pub fn saved(l: &Layers) -> Vec<(String, u32)> {
     files.iter().find(|v| !v[WINDOW].is_null() || !of(v).is_empty()).map_or_else(Vec::new, |v| of(v))
 }
 
+/// Settings found that decide about compacting before the limit does: switched off altogether, or another size.
+pub fn first(l: &Layers) -> Vec<&'static str> {
+    let files: &[&Value] = if l.global { &[&l.user] } else { &[&l.local, &l.shared, &l.user] };
+    let env = |key: &str| files.iter().map(|v| &v["env"][key]).find(|v| !v.is_null()).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_lowercase)).filter(|s| !s.trim().is_empty());
+    let on = |key: &str| env(key).is_some_and(|s| !matches!(s.trim(), "0" | "false" | "no" | "off"));
+    let off = files.iter().map(|v| &v["autoCompactEnabled"]).find(|v| !v.is_null()) == Some(&&Value::Bool(false));
+    let mut out = Vec::new();
+    out.extend(off.then_some("autoCompactEnabled"));
+    out.extend(["DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].into_iter().filter(|k| on(k)));
+    out.extend(["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"].into_iter().filter(|k| env(k).is_some()));
+    out
+}
+
 pub fn set(l: &Layers) -> Vec<Set> {
     LIMITS
         .iter()
@@ -282,6 +295,17 @@ pub fn past(dirs: &[PathBuf], seen: &Seen) -> Past {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn settings_that_come_before_the_limit_are_named() {
+        let l = |global, user: Value, local: Value| Layers { global, cwd: "/a".into(), root: "/a".into(), key: "/a".into(), user, shared: Value::Null, local, entry: Value::Null };
+        let off = json!({"autoCompactEnabled": false, "env": {"DISABLE_COMPACT": "1", "DISABLE_AUTO_COMPACT": "0", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200k"}});
+        assert_eq!(first(&l(true, off.clone(), Value::Null)), ["autoCompactEnabled", "DISABLE_COMPACT", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"]);
+        // The nearer file wins.
+        let near = json!({"autoCompactEnabled": true, "env": {"DISABLE_COMPACT": "", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}});
+        assert!(first(&l(false, off, near)).is_empty());
+        assert!(first(&l(false, Value::Null, Value::Null)).is_empty());
+    }
 
     #[test]
     fn a_size_saved_for_one_model_counts_in_the_file_that_decides() {

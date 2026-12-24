@@ -483,8 +483,8 @@ export const LIMITS: Readonly<Record<string, Named1>> = {
   autoCompactWindow: { name: 'Compact at', say: (n) => `${k(n - SPARE)} tokens` },
   CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: { name: 'Subagents at once', say: (n) => String(n) },
   CLAUDE_CODE_SUBAGENT_MODEL: { name: 'Model for subagents', say: String },
-  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: { name: 'That model for every subagent', say: String },
-  CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: { name: 'Layers of subagents', say: (n) => String(n) },
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: { name: 'Same model for every subagent', say: String },
+  CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: { name: 'Subagents that start subagents', say: (n) => (n === 1 ? 'only Claude starts them' : plural(n, 'layer')) },
   bashOutputMaxChars: { name: 'Longest command output', say: (n) => `${k(n)} characters` },
   MAX_MCP_OUTPUT_TOKENS: { name: 'Longest connector answer', say: (n) => `${k(n)} tokens` },
 }
@@ -504,7 +504,7 @@ export function refName(r: Ref): string {
 const STATE_LABEL: Record<Named, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off', other: 'Set by hand' }
 /** A state in words. A limit without one is left to Claude Code. */
 export function sayState(r: Ref, s: State): string {
-  if (r.control === 'limit' && s === 'inherit') return DECIDES
+  if (r.control === 'limit' && s === 'inherit') return r.key.endsWith('_FORCE') ? STATE_LABEL.off : DECIDES
   if (!s.startsWith('=')) return STATE_LABEL[s as Named]
   const n = amount(s)
   return n === null ? s.slice(1, 2).toUpperCase() + s.slice(2) : (LIMITS[r.key]?.say(n) ?? String(n))

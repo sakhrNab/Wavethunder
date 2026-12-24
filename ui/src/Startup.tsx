@@ -175,7 +175,7 @@ export function Startup(props: ScreenProps) {
           {list.length > 0 ? (
             <div className="strike-act">
               <span onPointerEnter={() => lever.preview(off)} onPointerLeave={() => lever.preview(null)}>
-                <Button variant={waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}, save {k(lever.unusedTokens)}</Button>
+                <Button variant={waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}{props.one ? ' in this session' : ''}, save {k(lever.unusedTokens)}</Button>
               </span>
               {unused.length > list.length && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See all ${unused.length} unused`}</Button>}
             </div>

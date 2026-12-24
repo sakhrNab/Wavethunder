@@ -1,13 +1,11 @@
-/* Which project, and all its sessions or only one. */
+/* Which project, and for which of its sessions the switches count. */
 .side-who { display: grid; gap: 8px; }
-.side-who .wt-segmented { display: flex; }
-.side-who .wt-segmented button { padding: 0 6px; }
-/* One more line above, so every place gives a little. */
-.side.one { gap: 10px; } .side.one .place { height: 32px; } .side.one .side-places h2 { padding-top: 10px; }
 
-.one-steps { display: grid; gap: 8px; margin: 10px 0; padding-left: 20px; list-style: decimal; font-size: 14px; }
+.one-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 10px 0; padding-left: 20px; list-style: decimal; font-size: 14px; }
 .one-steps li:only-child { margin-left: -20px; list-style: none; }
-.one-steps code { display: block; margin-top: 6px; padding: 10px 12px; border-radius: 9px; background: var(--track); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+.one-steps code { display: block; margin-top: 6px; padding: 10px 12px; border-radius: 9px; background: var(--track); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; user-select: all; }
+/* Yellow only once something differs. */
+.waiting.calm { border-top: 1px solid var(--line-strong); }
 
 .open-now.own-setups li { grid-template-columns: minmax(0, 1fr) auto auto; }
 .session-row .own-tag { margin-left: 10px; font-style: normal; font-weight: 640; padding: 1px 8px; border-radius: 6px; background: var(--accent-ground); color: var(--accent); font-size: 13px; }

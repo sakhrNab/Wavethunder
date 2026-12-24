@@ -71,7 +71,7 @@ export function Sessions(props: ScreenProps) {
                   <span>{s.claude_version ?? 'Unknown'}</span>
                   <span>{(s.file_bytes / 1e6).toFixed(1)} MB</span>
                 </button>
-                {open && <div className="session-more"><Button icon="limit" onClick={() => props.own.go(s.id)}>{hasOwn(props.own.state, s.id) ? 'Open its own setup' : 'Give this session its own setup'}</Button><Against s={s} props={props} /></div>}
+                {open && <div className="session-more"><Button icon="limit" onClick={() => props.own.go(s.id)}>{hasOwn(props.own.state, s.id) ? 'Open its own setup' : 'Change only this session'}</Button><Against s={s} props={props} /></div>}
               </li>
             )
           })}

@@ -59,8 +59,8 @@ export function OpenNow({ project, running, versions, setup, own }: ScreenProps)
           return (
             <li key={r.id}>
               <i className={`beat${r.busy ? ' busy' : ''}`} aria-hidden="true" />
-              <p><b>{r.name || 'Without a name'}</b><small>{r.busy ? 'Working' : 'Waiting for you'}, open since {when(r.started_at)}{size ? `, started at ${k(size)}` : ''}{since.length === 0 && '. No change made here with Wavethunder since'}</small></p>
-              <Button onClick={() => own.go(r.id)}>{hasOwn(own.state, r.id) ? 'Open its own setup' : 'Give it its own setup'}</Button>
+              <p><b>{r.name || 'Without a name'}</b><small>{r.busy ? 'Working' : 'Waiting for you'}, open since {when(r.started_at)}{size ? `, started at ${k(size)}` : ''}{since.length === 0 && '. Nothing changed with Wavethunder since'}</small></p>
+              <Button onClick={() => own.go(r.id)}>{hasOwn(own.state, r.id) ? 'Open its own setup' : 'Change only this session'}</Button>
               {since.length > 0 && (
                 <div className="open-since">
                   <p><b>Changed since it opened.</b> {[refs.length > 0 && reachText(refs), texts && 'Texts after /clear or /compact there'].filter(Boolean).join('. ')}.</p>

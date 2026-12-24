@@ -160,9 +160,9 @@ export const Search = ({ value, label, onChange, autoFocus, controls }: SearchPr
   <label className="wt-search"><Icon name="search" /><input autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label} aria-controls={controls} /></label>
 )
 
-/** `under` is a second line in the closed picker. */
-interface PickerProps { label: string; value: string; options: readonly Option[]; under?: string; onChange: (v: string) => void }
-export function Picker({ label, value, options, under, onChange }: PickerProps) {
+/** `under` is a second line in the closed picker, `over` a line above its value. */
+interface PickerProps { label: string; value: string; options: readonly Option[]; under?: string; over?: string; onChange: (v: string) => void }
+export function Picker({ label, value, options, under, over, onChange }: PickerProps) {
   const thing = label.toLowerCase()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -184,7 +184,7 @@ export function Picker({ label, value, options, under, onChange }: PickerProps) 
   return (
     <div className="wt-picker" ref={root} onKeyDown={open ? move : undefined}>
       <button ref={trigger} type="button" className="wt-picker-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${now ?? ''}`} onClick={() => (open ? close() : setOpen(true))}>
-        <span className="wt-option-text"><b>{now}</b>{under && <small>{under}</small>}</span>
+        <span className="wt-option-text">{over && <small>{over}</small>}<b>{now}</b>{under && <small>{under}</small>}</span>
         <Icon name="chevron" />
       </button>
       {open && (

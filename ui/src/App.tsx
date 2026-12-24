@@ -4,13 +4,13 @@ import { Grid } from './Grid'
 import { KINDS, type Tab, countOf, kindOf, switchesOf } from './kinds'
 import { LimitsPage } from './Limits'
 import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
-import { type One, type OneState, OneBar, Which, useOne } from './One'
+import { type One, type OneState, OneBar, Scope, useOne } from './One'
 import { draftsForOne, groundForOne, projectForOne, setupForOne } from './alone'
 import { SetupPage } from './Setup'
 import { Sheet } from './Sheet'
 import { Startup } from './Startup'
 import { TimelinePage } from './Timeline'
-import { Button, Icon, type IconName, Menu, Picker, Segmented, useDismiss, useWide } from './ui/controls'
+import { Button, Icon, type IconName, Menu, Picker, useDismiss, useWide } from './ui/controls'
 import { Back } from './Back'
 import { GroundProvider, VersionDiff, stepRows } from './Changes'
 import { Diff } from './ui/diff'
@@ -139,7 +139,8 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const select = (next: string) => { remember('project', next); setId(next) }
   const one = useOne({ project, running, sessions: setup.data?.sessions ?? [], version, queue })
   /** The pages about what a session loads can speak of one session. The others tell of every one there was. */
-  const inOne = one.id !== null && (page === 'strike' || page === 'limits' || (page === 'setup' && kind !== 'session'))
+  const canOne = page === 'strike' || page === 'limits' || (page === 'setup' && kind !== 'session')
+  const inOne = one.id !== null && canOne
   const open = (next: Page) => { remember('page', next); setPage(next); setTarget(null) }
   const openKind = (next: string) => { const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
 
@@ -246,13 +247,11 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const steps = history.length > 1 || future[0]
   return (
     <GroundProvider value={aloneGround}>
-      <nav className={inOne ? 'side one' : 'side'} aria-label="Places">
+      <nav className="side" aria-label="Places">
         <p className="brand"><Icon name="bolt" size={20} />Wavethunder</p>
         <div className="side-who">
-        <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
-          <Segmented label="Which sessions this is about" value={inOne ? 'one' : 'every'} options={[{ value: 'every', label: 'Every session' }, { value: 'one', label: 'One session' }]}
-            onChange={(v) => { if (v === 'every') return one.choose(null); if (!one.id) one.begin(); if (!inOne && page !== 'strike' && page !== 'limits' && !(page === 'setup' && kind !== 'session')) open('strike') }} />
-          {inOne && <Which one={one} running={running} project={project.id} size={`${k(totals(screen.project, screen.drafts).after)} at its start`} />}
+          <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
+          <Scope one={one} running={running} project={project.id} here={canOne} turnTo={(v) => { if (v === 'every') return one.choose(null); if (v === 'new') one.begin(); else one.choose(v); if (!canOne) open('strike') }} />
         </div>
         <div className="side-places scroll">
           <ul aria-label="This project">
@@ -299,7 +298,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}
           {target && page !== 'setup' && sheet(target, closeSheet)}
         </div>
-        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : inOne ? <OneBar one={one} project={screen.project} running={running} waiting={Object.keys(drafts[project.id] ?? {}).length} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
+        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : inOne ? <OneBar one={one} project={screen.project} running={running} sessions={setup.data?.sessions ?? []} waiting={Object.keys(drafts[project.id] ?? {}).length} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
           forget={(at, ref) => setDrafts(at === null ? {} : ref ? forgetOne(drafts, at, ref) : { ...drafts, [at]: {} })} />}
       </div>
     </GroundProvider>
