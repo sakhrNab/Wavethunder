@@ -94,7 +94,7 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 
 /* In the Mac app the three window buttons stand in the side, and the name beside them. */
 .desktop, .desktop body { overflow: hidden; overscroll-behavior: none; }
-.mac:not(.full) .brand { padding-left: 72px; }
+.mac:not(.full) .side { padding-top: 18px; } .mac:not(.full) .brand { padding-left: 72px; }
 @media (max-width: 1279px) { .mac:not(.full) .brand .wt-icon { display: none; } }
 
 @media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .editions-panel { left: -92px; } }

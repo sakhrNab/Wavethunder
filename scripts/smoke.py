@@ -151,6 +151,11 @@ def main():
         step('forgets it with its file', app.call('/api/own-forget', {'session': one}) == [] and not pathlib.Path(path).exists())
         t = app.call('/api/timeline')
         names = lambda i: {t['things'][x]['name'] for l in t['projects'] if l['id'] == i for x in l['sessions'][0][2]}
+        desktop = ROOT / 'target/release' / ('wavethunder-desktop.exe' if os.name == 'nt' else 'wavethunder-desktop')
+        if desktop.exists():
+            app.stop()
+            seen = subprocess.run([str(desktop), '--check'], env={**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}, capture_output=True, text=True, timeout=60)
+            step('the desktop app shows its screens and gets its answers', seen.returncode == 0 and seen.stdout.strip() == 'ok, 2 projects')
         step('the timeline knows what each session loaded', all(len(l['sessions']) == 3 for l in t['projects']) and 'only-alpha' in names(a) and 'only-alpha' not in names(b))
     finally:
         app.stop()

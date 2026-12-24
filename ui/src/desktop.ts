@@ -6,6 +6,8 @@ const tauri = (window as { __TAURI__?: Tauri }).__TAURI__
 /** Asks the engine inside the app. `null` in a browser, where it is asked over the network of this computer. */
 export const ask = tauri ? <T,>(path: string, body?: unknown) => tauri.core.invoke<T>('call', { path, body: body ?? null }) : null
 
+export const copy = (text: string): Promise<void> => (tauri ? tauri.core.invoke('copy', { text }) : navigator.clipboard.writeText(text))
+
 const PRESSED = 'button, input, textarea, a, [role=slider], [role=dialog], [role=listbox], .wt-menu'
 /** How far down the empty top of the window moves it. */
 const GRIP = 48
