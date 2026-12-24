@@ -172,7 +172,7 @@ export function flip(off: Off, here: string, sourceIds: readonly string[], on: b
   return { ...off, [here]: on ? rest : [...rest, ...sourceIds] }
 }
 
-export const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1)}k` : String(Math.round(n)))
+export const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** What the screen may honestly say about use. Helper sessions are not read. */
