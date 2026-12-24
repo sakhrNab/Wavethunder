@@ -11,7 +11,19 @@ Claude Code's settings only when you press Apply, with a safety copy. Every chan
 One session can have a setup of its own: you copy a command that starts it that way, and the project stays as it is. And
 limits per project or for all: when a conversation is compacted, how many subagents run at once, on which model.
 
-## Run it
+## The Mac app
+
+```sh
+npm --prefix ui install
+cargo install tauri-cli --version "^2" --locked
+cd crates/desktop && cargo tauri build     # makes target/release/bundle/macos/Wavethunder.app
+```
+
+A window of its own: no terminal, no address. The screens ask the engine inside the app, so nothing listens on a port.
+An app you build yourself opens on your own Mac. To give it to others it has to be signed with an Apple Developer ID
+and checked by Apple, which is not done yet. Windows and Linux use the same code and were not built or tried yet.
+
+## Run it in the browser or the terminal
 
 Needs Rust and Node.js.
 
@@ -20,7 +32,7 @@ npm --prefix ui install
 npm --prefix ui run build
 cargo run --release -- web     # opens a private address on this computer
 cargo run --release -- scan    # the same numbers in the terminal
-python3 scripts/smoke.py        # checks the built app against an invented home folder
+python3 scripts/smoke.py        # checks what is built against an invented home folder
 ```
 
 ## What is measured and what is estimated

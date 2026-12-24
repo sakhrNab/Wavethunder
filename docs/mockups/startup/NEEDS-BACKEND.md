@@ -3,7 +3,8 @@
 - **AI recommendations** are not built. The one suggestion on screen is a plain rule: connectors with no use found.
 - **Team features** are a list, with no licence check.
 - **Watching for changes** is not built; "Scan again" re-reads everything.
-- **Desktop app** is not built; this is the local web version.
+- **Desktop app**: built for the Mac (`crates/desktop`). Windows and Linux were not built yet. No update by itself, and no
+  signature that lets other people open it.
 - **Hook names** are missing where the session record does not say which script ran. Those hooks are grouped by event.
 - **Helper sessions** are read for the page Limits only. What they used is still not counted as use.
 - **One session's own setup** works for sessions started in a terminal. The Claude app has no way to start one with it.

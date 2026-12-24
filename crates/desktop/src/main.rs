@@ -33,6 +33,18 @@ fn call(app: AppHandle, engine: State<'_, Engine>, path: String, body: Option<Va
     answer
 }
 
+/// On Linux what was copied is gone with the one who copied it, so this one stays.
+static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+
+#[tauri::command(async)]
+fn copy(text: String) -> Result<(), String> {
+    let mut board = CLIPBOARD.lock().map_err(|e| e.to_string())?;
+    if board.is_none() {
+        *board = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+    }
+    board.as_mut().map_or(Ok(()), |b| b.set_text(text)).map_err(|e| e.to_string())
+}
+
 fn main() {
     let check = env::args().any(|a| a == "--check");
     let api = env::home_dir().ok_or_else(|| "Could not find your home folder.".to_string()).and_then(Api::new);
@@ -40,7 +52,7 @@ fn main() {
         // Size and place are kept, but never that it was hidden.
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE).build())
         .manage(Engine { api: Mutex::new(api), check })
-        .invoke_handler(tauri::generate_handler![call])
+        .invoke_handler(tauri::generate_handler![call, copy])
         .setup(move |app| {
             if check {
                 #[cfg(target_os = "macos")]

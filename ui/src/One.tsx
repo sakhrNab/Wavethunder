@@ -1,5 +1,6 @@
 /** Setting up one session and no other: which one, what differs in it, and the command that starts it that way. */
 import { type RefObject, useMemo, useState } from 'react'
+import { copy as copyText } from './desktop'
 import { type Running, chooseOwn, forgetOwn, useOwn } from './api'
 import { draftRows, useGround } from './Changes'
 import { type Ground, type Project, type Session, k, plural, totals } from './model'
@@ -100,7 +101,7 @@ export function Scope({ one, running, project, here, turnTo }: { one: OneState; 
 
 export function CopyCommand({ command, primary, again }: { command: string; primary?: boolean; /** The session was held before, or is open. */ again: boolean }) {
   const [done, setDone] = useState<'' | 'yes' | 'no'>('')
-  const copy = () => navigator.clipboard.writeText(command).then(() => setDone('yes'), () => setDone('no')).finally(() => setTimeout(() => setDone(''), 2500))
+  const copy = () => copyText(command).then(() => setDone('yes'), () => setDone('no')).finally(() => setTimeout(() => setDone(''), 2500))
   return <Button variant={primary ? 'primary' : 'quiet'} icon={done === 'yes' ? 'check' : 'copy'} onClick={() => { void copy() }}>{done === 'yes' ? 'Copied' : done === 'no' ? 'Not copied, see Review' : again ? 'Copy command to reopen it' : 'Copy start command'}</Button>
 }
 
