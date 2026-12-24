@@ -174,6 +174,24 @@ impl Layers {
         read(if file_of(r.control) == File::ClaudeJson { &self.entry } else { &self.local }, r)
     }
 
+    /// Every switch this setup sets itself: what a reset would clear.
+    pub fn set(&self) -> Vec<(Ref, State)> {
+        let keys = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let texts = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+        let l = &self.local;
+        let mut all: Vec<Ref> = keys(&l["skillOverrides"]).into_iter().map(|k| Ref::new(Control::Skill, k)).collect();
+        all.extend([Ref::new(Control::Memory, "auto"), Ref::new(Control::Hooks, "all")]);
+        // In the global setup a plugin that is not set is off, so clearing those would not be a default.
+        if !self.global {
+            all.extend(keys(&l["enabledPlugins"]).into_iter().map(|k| Ref::new(Control::Plugin, k)));
+            all.extend(texts(&l["disabledMcpjsonServers"]).into_iter().map(|k| Ref::new(Control::McpJson, k)));
+            all.extend(texts(&l["claudeMdExcludes"]).into_iter().map(|k| Ref::new(Control::Instructions, k)));
+            all.extend(texts(&l["permissions"]["deny"]).iter().filter_map(|r| r.strip_prefix("Agent(")?.strip_suffix(')')).map(|k| Ref::new(Control::Agent, k)));
+            all.extend(texts(&self.entry["disabledMcpServers"]).into_iter().map(|k| Ref::new(Control::Server, k)));
+        }
+        all.into_iter().map(|r| (self.own(&r), r)).filter(|(s, _)| *s != State::Inherit).map(|(s, r)| (r, s)).collect()
+    }
+
     /// What applies when this setup says nothing.
     pub fn inherited(&self, r: &Ref) -> State {
         if r.control == Control::Server {
@@ -358,6 +376,15 @@ pub struct Old {
     at: usize,
     /// Whether the list or group around it was there.
     holder: bool,
+}
+
+impl Old {
+    pub fn same(&self, other: &Old) -> bool {
+        self.value == other.value
+    }
+    pub fn at(&self) -> usize {
+        self.at
+    }
 }
 
 fn place(r: &Ref) -> (&'static [&'static str], String) {

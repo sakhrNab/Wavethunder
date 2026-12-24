@@ -78,7 +78,7 @@ class App:
 
 
 def main():
-    home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix='wavethunder-smoke-')))
+    home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix='smoke-', dir=ROOT / 'target')))
     failed = 0
 
     def step(name, ok):
@@ -109,16 +109,37 @@ def main():
         app = App(home)
         step('choices survive a restart', len(app.call('/api/report')['drafts']) == 3)
         before = (home / '.claude/settings.json').read_text()
-        out = app.call('/api/apply', {'setup': a})
+        out = app.call('/api/apply', {'setups': [a]})
         step('applies all three', len(out['done']) == 3 and not out['problems'])
         step('writes the project file', read('code/alpha/.claude/settings.local.json') == {'skillOverrides': {'paint': 'name-only'}, 'permissions': {'deny': ['Agent(Explore)']}})
         c = read('.claude.json')
         step('writes the connector for this project only', c['projects'][str(home / 'code/alpha')] == {'disabledMcpServers': ['claude.ai Mail MCP']} and c['projects'][str(home / 'code/beta')] == {} and c['numStartups'] == 7)
         step('the other project and the global file are untouched', read('code/beta/.claude/settings.local.json') is None and (home / '.claude/settings.json').read_text() == before)
         s = app.call('/api/setup?' + a)
-        step('the setup reads back what was written', next(e for e in s['entries'] if e['name'] == 'paint')['switch']['own'] == 'name' and len(s['history']) == 1)
-        out = app.call('/api/undo', {'change': s['history'][0]['id']})
+        step('the setup reads back what was written', next(e for e in s['entries'] if e['name'] == 'paint')['switch']['own'] == 'name')
+        out = app.call('/api/undo', {'here': app.call('/api/report')['here']})
         step('undo puts everything back', len(out['done']) == 3 and read('code/alpha/.claude/settings.local.json') == {} and read('.claude.json')['projects'][str(home / 'code/alpha')] == {})
+        note = home / 'code/alpha/CLAUDE.md'
+        old = note.read_text()
+        f = next(e for e in s['entries'] if e['kind'] == 'instructions' and e['scope'] == 'project')
+        ask = {'setup': a, 'file': f['file']}
+        step('opens a text it listed', app.call('/api/text', ask) == {'text': old})
+        step('refuses any other file', [app.call(p, {'setup': a, 'file': x, 'was': '', 'text': ''}) for p in ('/api/text', '/api/edit') for x in ('~/.claude.json', '~/code/beta/CLAUDE.md', str(note), f['file'] + '/../CLAUDE.md')] == [422] * 8)
+        out = app.call('/api/edit', {**ask, 'was': old, 'text': 'Short.'})
+        step('saves an edited text', len(out['files']) == 1 and note.read_text() == 'Short.')
+        step('refuses to save over a newer text', app.call('/api/edit', {**ask, 'was': old, 'text': 'Other.'}) == 422 and note.read_text() == 'Short.')
+        v = app.call('/api/report')['versions']
+        step('lists both versions without their text', [(x['number'], x['undone']) for x in v] == [(2, False), (1, True)] and 'Short.' not in json.dumps(v))
+        app.call('/api/goto', {'version': v[1]['id']})
+        step('goes to a version on another line', read('code/alpha/.claude/settings.local.json')['skillOverrides'] == {'paint': 'name-only'} and note.read_text() == old)
+        step('a reset would clear all it set', {x['key'] for x in app.call('/api/report')['set'][a]} == {'paint', 'Explore', 'claude.ai Mail MCP'})
+        app.call('/api/goto', {'version': 0})
+        step('goes back to before the first change', note.read_text() == old and read('code/alpha/.claude/settings.local.json') == {})
+        app.call('/api/goto', {'version': v[0]['id']})
+        step('and forward again, without what was undone when that version was made', note.read_text() == 'Short.' and read('code/alpha/.claude/settings.local.json') == {})
+        t = app.call('/api/timeline')
+        names = lambda i: {t['things'][x]['name'] for l in t['projects'] if l['id'] == i for x in l['sessions'][0][2]}
+        step('the timeline knows what each session loaded', all(len(l['sessions']) == 3 for l in t['projects']) and 'only-alpha' in names(a) and 'only-alpha' not in names(b))
     finally:
         app.stop()
         shutil.rmtree(home, ignore_errors=True)

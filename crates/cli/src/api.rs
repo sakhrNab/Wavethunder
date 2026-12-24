@@ -9,18 +9,23 @@ use std::{
 };
 use wavethunder_core::{
     Project, Report,
-    apply::{apply, choose, data_dir, recover, undo},
+    apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     catalog,
     controls::{Ref, State, main_folder, settings_root},
-    scan,
-    store::Store,
+    scan::{Logs, scan_again},
+    store::{Change, Store},
+    Scope,
 };
+
+const TEXT_LIMIT: u64 = 1 << 20;
+const VERSIONS_SHOWN: usize = 300;
 
 pub struct Api {
     home: PathBuf,
     data: PathBuf,
     store: Store,
     last: Report,
+    logs: Logs,
 }
 
 type Reply = Result<Value, String>;
@@ -41,9 +46,9 @@ impl Api {
     pub fn new(home: PathBuf) -> Result<Self, String> {
         let data = data_dir(&home);
         let mut store = Store::open(&data.join("wavethunder.db"))?;
-        recover(&home, &mut store);
+        recover(&home, &data, &mut store);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: wavethunder_core::editions::FEATURES }, home, data, store })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: wavethunder_core::editions::FEATURES }, home, data, store, logs: Logs::default() })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -67,10 +72,11 @@ impl Api {
     pub fn get(&mut self, path: &str) -> Option<Reply> {
         Some(match path.split_once('?').unwrap_or((path, "")) {
             ("/api/report", _) => {
-                self.last = scan(&self.home);
+                self.last = scan_again(&self.home, &self.logs);
                 self.report()
             }
             ("/api/setup", id) => self.detail(id),
+            ("/api/timeline", _) => catalog::timeline(&self.home, &self.last.projects, &mut self.store).and_then(value),
             _ => return None,
         })
     }
@@ -78,14 +84,55 @@ impl Api {
     fn report(&self) -> Reply {
         let mut v = value(&self.last)?;
         v["drafts"] = self.drafts()?;
+        v["versions"] = self.versions()?;
+        v["here"] = json!(self.store.place()?.here);
+        v["next"] = json!(next(&self.store)?);
+        // Everything each setup sets itself, so a reset knows what to clear.
+        let mut set = serde_json::Map::new();
+        for (id, path) in std::iter::once((String::new(), String::new())).chain(self.last.projects.iter().filter(|p| p.exists).map(|p| (p.id.clone(), p.cwd.to_string_lossy().into_owned()))) {
+            let own = layers(&self.home, &path).set();
+            if !own.is_empty() {
+                set.insert(id, own.iter().map(|(r, s)| json!({"control": r.control, "key": r.key, "state": s})).collect());
+            }
+        }
+        v["set"] = Value::Object(set);
         Ok(v)
     }
 
+    /// The newest versions first. Numbers count all of them.
+    fn versions(&self) -> Reply {
+        let all = self.store.versions()?;
+        let in_force = self.store.path(self.store.place()?.here)?;
+        let number = |id: i64| all.iter().position(|v| v.id == id).map(|i| i + 1);
+        let change = |c: &Change| {
+            let known = self.last.projects.iter().find(|p| p.cwd.to_string_lossy() == c.setup);
+            let name = if c.setup.is_empty() { "Global setup".to_string() } else { known.map_or_else(|| Path::new(&c.setup).file_name().unwrap_or_default().to_string_lossy().into_owned(), |p| p.name.clone()) };
+            let files: Vec<Value> = c.files.iter().map(|f| json!({"path": catalog::short(Path::new(&f.path), &self.home), "grew": f.grew / 4})).collect();
+            json!({"id": c.id, "setup": if c.setup.is_empty() { Some("") } else { known.map(|p| p.id.as_str()) }, "name": name, "items": c.items, "files": files})
+        };
+        Ok(all.iter().rev().take(VERSIONS_SHOWN).map(|v| json!({"id": v.id, "number": number(v.id), "at": v.made_at, "undone": !in_force.contains(&v.id), "undoes": v.undoes.and_then(number), "outside": v.outside, "changes": v.changes.iter().map(change).collect::<Vec<_>>()})).collect())
+    }
+
+    /// A text the person opened. Only files the listing of that setup names can be asked for, so a
+    /// path from the browser never decides what is read or written.
+    fn text_file(&mut self, id: &str, file: &str, to_write: bool) -> Result<(PathBuf, String, bool), String> {
+        let project = self.project(id)?.map(|p| p.id.clone());
+        let project = self.last.projects.iter().find(|p| Some(&p.id) == project.as_ref());
+        let setup = catalog::setup(&self.home, project, &self.last.projects, &mut self.store)?;
+        let known = setup.entries.iter().find(|e| e.file.as_deref() == Some(file) && (e.editable || !to_write));
+        let path = PathBuf::from(catalog::long(file, &self.home));
+        let global = known.ok_or("That text cannot be opened here.")?.scope == Scope::Global;
+        if fs::metadata(&path).map_err(|e| e.to_string())?.len() > TEXT_LIMIT {
+            return Err("That file is too large to show here.".into());
+        }
+        let text = fs::read_to_string(&path).map_err(|_| "That file is not plain text.")?;
+        Ok((path, text, global))
+    }
+
     fn detail(&mut self, id: &str) -> Reply {
-        let path = self.setup(id)?;
+        self.setup(id)?;
         let project = self.last.projects.iter().find(|p| p.id == id);
         let mut v = value(catalog::setup(&self.home, project, &self.last.projects, &mut self.store)?)?;
-        v["history"] = value(self.store.history(&path)?)?;
         // Folders of one repository share their settings: say so, since a change reaches them all.
         let shared = |root: &dyn Fn(&Path) -> PathBuf| project.map_or_else(Vec::new, |p| self.sharing(p, root));
         v["shared_with"] = value(shared(&|d| settings_root(d, &self.home)))?;
@@ -120,8 +167,30 @@ impl Api {
                 choose(&self.home, &mut self.store, &s, picks.into_iter().map(|p| (p.what, p.state)).collect())?;
                 Ok(Value::Null)
             }),
-            "/api/apply" => setup.and_then(|s| value(apply(&self.home, &self.data, &mut self.store, &s)?)),
-            "/api/undo" => body["change"].as_i64().ok_or_else(|| "Which change?".to_string()).and_then(|c| value(undo(&self.home, &self.data, &self.store, c)?)),
+            "/api/apply" => {
+                let ids: Vec<String> = body["setups"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                let paths = ids.iter().map(|i| self.setup(i)).collect::<Result<Vec<_>, _>>();
+                paths.and_then(|p| if p.is_empty() { Err("Which setup?".into()) } else { value(apply_all(&self.home, &self.data, &mut self.store, &p)?) })
+            }
+            "/api/text" => setup.and_then(|_| {
+                let (_, text, _) = self.text_file(&id, body["file"].as_str().unwrap_or_default(), false)?;
+                Ok(json!({"text": text}))
+            }),
+            "/api/edit" => setup.and_then(|s| {
+                let (was, text) = (body["was"].as_str().ok_or("Which text?")?, body["text"].as_str().ok_or("Which text?")?);
+                let (path, _, global) = self.text_file(&id, body["file"].as_str().unwrap_or_default(), true)?;
+                value(edit(&self.home, &self.data, &mut self.store, if global { "" } else { &s }, &path, was, text)?)
+            }),
+            "/api/compare" => body["change"].as_i64().ok_or_else(|| "Which change?".to_string()).and_then(|c| {
+                let texts = self.store.edited(c)?.into_iter().map(|p| self.store.text(c, &p).map(|(before, after)| json!({"path": catalog::short(Path::new(&p), &self.home), "before": before, "after": after})));
+                texts.collect()
+            }),
+            "/api/goto" => body["version"].as_i64().ok_or_else(|| "Which version?".to_string()).and_then(|v| value(go_to(&self.home, &self.data, &mut self.store, v)?)),
+            // The button named a version, so nothing else may be undone or put back.
+            "/api/undo" | "/api/redo" if self.store.place().is_ok_and(|p| body["here"].as_i64() != Some(p.here)) => Err("Something was changed in another window meanwhile. The list is up to date again, so look and press once more.".into()),
+            "/api/undo" => undo(&self.home, &self.data, &mut self.store).and_then(value),
+            "/api/redo" => redo(&self.home, &self.data, &mut self.store).and_then(value),
+            "/api/undo-only" => body["version"].as_i64().ok_or_else(|| "Which version?".to_string()).and_then(|v| value(undo_only(&self.home, &self.data, &mut self.store, v)?)),
             _ => return None,
         })
     }

@@ -43,3 +43,7 @@ h1, h2, p, ul { margin: 0; padding: 0; }
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 .hidden-tab *, .hidden-tab ::before, .hidden-tab ::after { animation-play-state: paused !important; }
+
+/* A page, and beside it the side panel when something is open. */
+.stage { flex: 1; min-height: 0; display: flex; }
+.stage > main { flex: 1; min-width: 0; }

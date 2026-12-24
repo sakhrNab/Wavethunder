@@ -1,13 +1,12 @@
 //! Everything one setup can load, kind by kind, with the switch Claude Code offers for each.
 //!
-//! Reads names, sizes and descriptions' lengths. The text of instructions, memory and hooks never
-//! leaves this file.
+//! Reads names and sizes only. A text is shown when a person opens that one item, see `Entry::file`.
 
 use crate::{
-    controls::{Control, Layers, Ref, State, read_json, settings_root},
+    controls::{Control, Layers, Ref, State, main_folder, read_json, settings_root},
     scan::{Project, read_start, secs},
     startup::{Item, Kind, Scope, When, hook_when, server_key},
-    store::{Session, Store},
+    store::{Session, Store, Thing},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -18,6 +17,8 @@ use std::{
 };
 
 const SESSIONS_SHOWN: usize = 40;
+/// Every session this far back is in the timeline.
+const TIMELINE_DAYS: i64 = 90;
 
 /// A switch as the screen needs it: what is set here, what applies otherwise, what may be chosen.
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +54,9 @@ pub struct Entry {
     pub switch: Option<Switch>,
     /// Why there is no switch.
     pub why: Option<&'static str>,
+    /// The text behind it, and whether it may be edited here. A plugin's files are replaced by its updates.
+    pub file: Option<String>,
+    pub editable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,7 +136,7 @@ pub fn short(p: &Path, home: &Path) -> String {
     p.strip_prefix(home).map_or_else(|_| p.display().to_string(), |r| if r.as_os_str().is_empty() { "~".into() } else { format!("~/{}", r.display()) })
 }
 
-fn long(s: &str, home: &Path) -> String {
+pub fn long(s: &str, home: &Path) -> String {
     s.strip_prefix("~/").map_or_else(|| s.to_string(), |r| home.join(r).display().to_string())
 }
 
@@ -183,6 +187,27 @@ fn size(p: &Path) -> usize {
     fs::read_to_string(p).map_or(0, |t| t.chars().count().div_ceil(4))
 }
 
+/// The script a hook command runs, when it is a file.
+fn script(command: &str, name: &str, home: &Path, project: &Path, plugin: Option<&Path>) -> Option<PathBuf> {
+    let word = command.split_whitespace().map(|w| w.trim_matches(['"', '\''])).find(|w| w.ends_with(name))?;
+    let mut w = word.replace(['"', '\''], "");
+    let plugin = plugin.map(|p| p.display().to_string()).unwrap_or_default();
+    for (from, to) in [("CLAUDE_PLUGIN_ROOT", plugin), ("CLAUDE_PROJECT_DIR", project.display().to_string()), ("HOME", home.display().to_string())] {
+        w = w.replace(&format!("${{{from}}}"), &to).replace(&format!("${from}"), &to);
+    }
+    Some(PathBuf::from(long(&w, home))).filter(|p| p.is_absolute() && p.is_file() && is_script(p))
+}
+
+/// A command can also name a settings file or one with secrets. So the real file behind any link must
+/// have the name of a script, or say in its first line that it is one.
+fn is_script(p: &Path) -> bool {
+    let Ok(p) = fs::canonicalize(p) else { return false };
+    match p.extension() {
+        Some(e) => ["sh", "bash", "zsh", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "php", "ps1", "bat", "cmd"].iter().any(|x| e == *x),
+        None => !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) && fs::read(&p).is_ok_and(|b| b.starts_with(b"#!")),
+    }
+}
+
 /// When a hook runs, in plain words.
 fn moment(event: &str) -> String {
     match event {
@@ -212,10 +237,10 @@ struct List<'a> {
 }
 
 impl List<'_> {
-    fn add(&mut self, kind: Kind, scope: Scope, what: Ref, name: String, note: String, guess: usize) {
+    fn add(&mut self, kind: Kind, scope: Scope, what: Ref, name: String, note: String, guess: usize) -> bool {
         // The project's own copy comes first and wins, as in Claude Code.
         if !self.have.insert(what.clone()) {
-            return;
+            return false;
         }
         let seen = self.seen.get(&what);
         let used = matches!(kind, Kind::Skill | Kind::Agent | Kind::Connector | Kind::Mcp).then(|| seen.map_or(0, |s| s.1));
@@ -223,33 +248,48 @@ impl List<'_> {
         let why = switch.choices.is_empty().then_some(if self.l.global { "Decided per project. Open a project to switch it." } else { "Blocked for every project in your global settings." });
         self.out.push(Entry {
             kind, scope, builtin: false, when: When::Startup, name, note, tokens: seen.map_or(guess, |s| s.0), used, last_used: None,
-            switch: Some(switch).filter(|s| !s.choices.is_empty()), why,
+            switch: Some(switch).filter(|s| !s.choices.is_empty()), why, file: None, editable: false,
         });
+        true
+    }
+
+    /// Names the text behind the entry added last.
+    fn at(&mut self, f: &Path, home: &Path, editable: bool) {
+        if let Some(e) = self.out.last_mut() {
+            e.file = Some(short(f, home));
+            e.editable = editable;
+        }
     }
 
     fn fixed(&mut self, kind: Kind, scope: Scope, name: String, note: String, tokens: usize, why: &'static str) {
-        self.out.push(Entry { kind, scope, builtin: false, when: When::Startup, name, note, tokens, used: None, last_used: None, switch: None, why: Some(why) });
+        self.out.push(Entry { kind, scope, builtin: false, when: When::Startup, name, note, tokens, used: None, last_used: None, switch: None, why: Some(why), file: None, editable: false });
     }
 
-    fn skills(&mut self, base: &Path, scope: Scope) {
+    fn skills(&mut self, base: &Path, scope: Scope, home: &Path) {
         for d in dir(&base.join("skills")) {
             let file = d.join("SKILL.md");
             if file.is_file() {
                 let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let guess = (header(&file).1 + name.len() + 4).div_ceil(4);
-                self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, String::new(), guess);
+                if self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, String::new(), guess) {
+                    self.at(&file, home, true);
+                }
             }
         }
         for f in markdown(&base.join("commands"), 0) {
             let name = stem(&f);
             let guess = (header(&f).1 + name.len() + 4).div_ceil(4);
-            self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, "Command".into(), guess);
+            if self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, "Command".into(), guess) {
+                self.at(&f, home, true);
+            }
         }
         for f in markdown(&base.join("agents"), 3) {
             let (name, chars) = header(&f);
             let name = name.unwrap_or_else(|| stem(&f));
             let guess = (chars + name.len() + 4).div_ceil(4);
-            self.add(Kind::Agent, scope, Ref::new(Control::Agent, &name), name, String::new(), guess);
+            if self.add(Kind::Agent, scope, Ref::new(Control::Agent, &name), name, String::new(), guess) {
+                self.at(&f, home, true);
+            }
         }
     }
 
@@ -267,20 +307,25 @@ impl List<'_> {
             let guess = if on_demand { 0 } else { size(&f) };
             if key.contains(['*', '?', '[', ']', '{', '}', '!']) {
                 self.fixed(Kind::Instructions, scope, name, note, guess, "Its folder name has a sign that Claude Code reads as a pattern.");
-            } else {
-                self.add(Kind::Instructions, scope, Ref::new(Control::Instructions, key), name, note, guess);
+                self.at(&f, home, true);
+            } else if self.add(Kind::Instructions, scope, Ref::new(Control::Instructions, key), name, note, guess) {
+                self.at(&f, home, true);
             }
         }
     }
 
-    fn hooks(&mut self, settings: &Value, scope: Scope, from: &str) {
+    fn hooks(&mut self, settings: &Value, scope: Scope, from: &str, home: &Path, plugin: Option<&Path>) {
         for (event, groups) in settings["hooks"].as_object().into_iter().flatten() {
             for g in groups.as_array().into_iter().flatten() {
                 for h in g["hooks"].as_array().into_iter().flatten() {
                     let name = h["command"].as_str().and_then(crate::startup::script_name).unwrap_or_else(|| format!("{} hook", h["type"].as_str().unwrap_or("Inline")));
                     let only = g["matcher"].as_str().filter(|m| !m.is_empty() && *m != "*").map(|m| format!(" ({})", m.replace('|', ", "))).unwrap_or_default();
                     let tokens = self.hook_sizes.remove(&format!("{event}:{name}")).unwrap_or(0);
+                    let file = h["command"].as_str().and_then(|c| script(c, &name, home, &self.l.cwd, plugin));
                     self.fixed(Kind::Hook, scope, name, format!("{}{only}, from {from}", moment(event)), tokens, HOOKS_TOGETHER);
+                    if let Some(f) = file {
+                        self.at(&f, home, plugin.is_none());
+                    }
                     if let Some(e) = self.out.last_mut() {
                         e.when = hook_when(event);
                     }
@@ -340,7 +385,7 @@ impl List<'_> {
             let on = self.l.effective(&what, self.l.own(&what)) == State::On;
             self.add(Kind::Plugin, scope, what, name.to_string(), format!("{brings}From {market}"), tokens);
             if on {
-                self.hooks(&hooks, scope, &format!("the {name} plugin"));
+                self.hooks(&hooks, scope, &format!("the {name} plugin"), home, root.as_deref());
             }
         }
     }
@@ -368,7 +413,7 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
         if l.root != p.cwd && l.root != home {
             bases.push(l.root.join(".claude"));
         }
-        bases.iter().for_each(|b| list.skills(b, Scope::Project));
+        bases.iter().for_each(|b| list.skills(b, Scope::Project, home));
         for d in p.cwd.ancestors().filter(|d| d.parent().is_some()) {
             let mut files = vec![d.join("CLAUDE.md"), d.join("CLAUDE.local.md")];
             if d != home {
@@ -386,7 +431,7 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
             list.add(Kind::Mcp, Scope::Project, Ref::new(Control::Server, &n), n, "Added for this project".into(), 0);
         }
     }
-    list.skills(&home.join(".claude"), Scope::Global);
+    list.skills(&home.join(".claude"), Scope::Global, home);
     let mut files = vec![home.join(".claude/CLAUDE.md")];
     files.extend(markdown(&home.join(".claude/rules"), 4));
     list.instructions(files, Scope::Global, home, false);
@@ -398,10 +443,10 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
         list.add(Kind::Mcp, Scope::Global, Ref::new(Control::Server, &n), n, "Added for every project".into(), 0);
     }
     if !l.global {
-        list.hooks(&l.local, Scope::Project, "your settings for this project");
-        list.hooks(&l.shared, Scope::Project, "the project's shared settings");
+        list.hooks(&l.local, Scope::Project, "your settings for this project", home, None);
+        list.hooks(&l.shared, Scope::Project, "the project's shared settings", home, None);
     }
-    list.hooks(&l.user, Scope::Global, "your global settings");
+    list.hooks(&l.user, Scope::Global, "your global settings", home, None);
     list.plugins(home, &from);
     for (key, tokens) in std::mem::take(&mut list.hook_sizes) {
         let (event, name) = key.split_once(':').unwrap_or(("", &key));
@@ -423,7 +468,9 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
         }
         let note = if i.builtin { "Built into Claude Code" } else { "Seen in your sessions" };
         match &i.switch {
-            Some(s) => list.add(i.kind, i.scope, s.what.clone(), i.name.clone(), note.into(), i.tokens),
+            Some(s) => {
+                list.add(i.kind, i.scope, s.what.clone(), i.name.clone(), note.into(), i.tokens);
+            }
             None => list.fixed(i.kind, i.scope, i.name.clone(), note.into(), i.tokens, i.why.unwrap_or(NO_NAME)),
         }
         if let Some(e) = list.out.last_mut().filter(|e| e.name == i.name) {
@@ -439,6 +486,7 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
             let name = if index { "MEMORY.md".to_string() } else { stem(&f) };
             let note = if index { "Loads at every start" } else { "Read only when needed" };
             list.fixed(Kind::Memory, Scope::Project, name, note.into(), if index { size(&f) } else { 0 }, MEMORY_TOGETHER);
+            list.at(&f, home, true);
         }
     }
     for e in &mut list.out {
@@ -451,7 +499,7 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
     }
 
     let sessions = match project {
-        Some(p) => sessions(home, p, store)?,
+        Some(p) => sessions(home, p, store, None)?,
         None => vec![],
     };
     let entries = list.out;
@@ -471,34 +519,118 @@ pub fn folder_name(p: &Path) -> String {
     p.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+#[derive(Debug, Serialize)]
+pub struct Timeline {
+    pub things: Vec<Seen>,
+    pub projects: Vec<Lane>,
+}
+#[derive(Debug, Serialize)]
+pub struct Seen {
+    pub item: String,
+    pub kind: String,
+    pub name: String,
+}
+#[derive(Debug, Serialize)]
+pub struct Lane {
+    pub id: String,
+    /// Oldest first: when it started, start size, and the things it loaded as places in `things`.
+    pub sessions: Vec<(i64, i64, Vec<usize>)>,
+}
+
+/// What each session of each project really loaded, from the logs.
+pub fn timeline(home: &Path, projects: &[Project], store: &mut Store) -> Result<Timeline, String> {
+    let since = secs(std::time::SystemTime::now()) as i64 - TIMELINE_DAYS * 86_400;
+    let mut lists = Vec::new();
+    for p in projects.iter().filter(|p| p.exists && !p.temporary) {
+        lists.push((p.id.clone(), sessions(home, p, store, Some(since))?));
+    }
+    let things = store.things()?;
+    let place: BTreeMap<i64, usize> = things.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
+    let mut lanes = Vec::new();
+    for (id, list) in lists {
+        let mut out = Vec::new();
+        let begun = |s: &Session| s.started_at.unwrap_or(s.file_modified);
+        let mut list: Vec<Session> = list.into_iter().filter(|s| s.listed == 1 && begun(s) >= since).collect();
+        list.sort_by_key(begun);
+        for s in &list {
+            out.push((begun(s), s.start_tokens.unwrap_or(0), store.session_things(&s.id)?.iter().filter_map(|t| place.get(t).copied()).collect()));
+        }
+        lanes.push(Lane { id, sessions: out });
+    }
+    Ok(Timeline { things: things.into_iter().map(|(_, t)| Seen { item: t.item, kind: t.kind, name: t.name }).collect(), projects: lanes })
+}
+
+fn loaded(start: &crate::scan::Start, home: &Path, p: &Project, servers: &[String]) -> Vec<Thing> {
+    let kind = |k: Kind| serde_json::to_value(k).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let items = start.build(home, &p.cwd, servers).finish(&BTreeMap::new());
+    items.into_iter().filter(|i| i.scope != Scope::Fixed && i.when == When::Startup).map(|i| Thing { kind: kind(i.kind), item: i.id, name: i.name }).collect()
+}
+
 /// The newest sessions with their start size. Each log is read once and then remembered.
-fn sessions(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<Session>, String> {
+fn sessions(home: &Path, p: &Project, store: &mut Store, since: Option<i64>) -> Result<Vec<Session>, String> {
     let mut files: Vec<(i64, i64, PathBuf)> = dir(&home.join(".claude/projects").join(&p.id))
         .into_iter()
         .filter(|f| f.extension().is_some_and(|e| e == "jsonl"))
         .filter_map(|f| f.metadata().ok().map(|m| (m.modified().map_or(0, secs) as i64, m.len() as i64, f)))
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
+    match since {
+        Some(t) => files.retain(|f| f.0 >= t),
+        None => files.truncate(SESSIONS_SHOWN),
+    }
     let (mut out, mut fresh) = (Vec::new(), Vec::new());
-    for (modified, bytes, f) in files.into_iter().take(SESSIONS_SHOWN) {
+    let mut servers: Option<Vec<String>> = None;
+    for (modified, bytes, f) in files {
         let id = stem(&f);
-        let known = store.session(&id)?.filter(|s| (s.file_bytes, s.file_modified) == (bytes, modified));
-        let s = known.unwrap_or_else(|| {
-            let start = read_start(&f);
-            let s = Session {
-                id,
-                start_tokens: start.as_ref().map(|s| s.tokens as i64),
-                claude_version: start.and_then(|s| s.version),
-                file_bytes: bytes,
-                file_modified: modified,
-            };
-            fresh.push(s.clone());
-            s
-        });
+        let known = store.session(&id)?;
+        // The start of a log never changes, only its end grows.
+        if let Some(k) = known.filter(|k| k.listed > 0 && (k.start_tokens.is_some() || k.file_bytes == bytes)) {
+            if (k.file_bytes, k.file_modified) != (bytes, modified) {
+                let s = Session { file_bytes: bytes, file_modified: modified, ..k };
+                fresh.push((s.clone(), vec![]));
+                out.push(s);
+            } else {
+                out.push(k);
+            }
+            continue;
+        }
+        let start = read_start(&f);
+        let names = servers.get_or_insert_with(|| [mcp_json(&p.cwd), own_servers(&read_json(&home.join(".claude.json")), &main_folder(&p.cwd))].concat());
+        let full = start.as_ref().filter(|s| s.complete());
+        let things = full.map(|s| loaded(s, home, p, names)).unwrap_or_default();
+        let s = Session {
+            id,
+            listed: if full.is_some() { 1 } else { 2 },
+            start_tokens: start.as_ref().map(|s| s.tokens as i64),
+            started_at: start.as_ref().and_then(|s| s.started),
+            claude_version: start.and_then(|s| s.version),
+            file_bytes: bytes,
+            file_modified: modified,
+        };
+        fresh.push((s.clone(), things));
         out.push(s);
     }
     if !fresh.is_empty() {
         store.save_sessions(&p.cwd.to_string_lossy(), &fresh)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_real_scripts_can_be_opened_from_a_hook() {
+        let d = std::env::temp_dir().join(format!("wavethunder-script-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        for (name, text) in [("a.sh", "echo"), ("run", "#!/bin/sh\n"), ("id_key", "secret"), (".netrc", "#!secret"), ("set.json", "{}")] {
+            fs::write(d.join(name), text).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(d.join("set.json"), d.join("link.sh")).unwrap();
+        let open = ["a.sh", "run", "id_key", ".netrc", "set.json", "link.sh"].map(|n| script(&format!("cat {}", d.join(n).display()), n, &d, &d, None).is_some());
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(open, [true, true, false, false, false, false]);
+    }
 }

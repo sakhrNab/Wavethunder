@@ -1,8 +1,8 @@
 /** All projects: a breaker board. Every source is a line, every project a district it feeds. */
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, SCOPE_LABEL, type Drafts, type Project, type Source, flip, isOn, k, live as liveTokens, locked, noSwitch, plural, sourcesOf, startupSources, sum, totals } from './model'
-import { Button, Icon, Locked, Switch } from './ui/controls'
+import { FAMILY_LABEL, SCOPE_LABEL, type Drafts, type Project, type Source, flip, isOn, k, live as liveTokens, noSwitch, plural, sourcesOf, startupSources, sum, targetOf, totals } from './model'
+import { Button, Icon, Locked, Mini, Switch } from './ui/controls'
 import { PreviewLine, ScopeBar, SourceList, UnusedAction, hookText, useLever } from './ui/parts'
 import './grid.css'
 
@@ -55,7 +55,7 @@ function linesOf(ps: Project[], here: Project): Line[] {
 const idleTool = (ss: Source[]) => ss.length > 0 && ss.every((s) => s.family === 'tools' && s.used === 0 && !noSwitch(s))
 
 export function Grid(props: ScreenProps) {
-  const { project, projects, names, drafts, select } = props
+  const { project, projects, names, drafts, select, open, target } = props
   const lever = useLever(props)
   const columns = useColumns()
   const [page, setPage] = useState(0)
@@ -66,7 +66,6 @@ export function Grid(props: ScreenProps) {
   const pages = Math.ceil((ranked.length - 1) / (columns - 1))
   // The chosen project is always the first district, so the headline and the board agree.
   const shown = [project, ...ranked.filter((p) => p.id !== project.id).slice(page * (columns - 1), (page + 1) * (columns - 1))]
-  const max = Math.max(...shown.flatMap((p) => startupSources(p).filter((s) => !locked(s)).map((s) => s.tokens)))
   const line = lines.find((l) => l.id === picked)
   const detail = line ? line.at(project) : lever.unused.length ? lever.unused : startupSources(project)
   const repeat = sourcesOf(project).filter((s) => s.when !== 'startup')
@@ -112,10 +111,19 @@ export function Grid(props: ScreenProps) {
             const anyOn = all.some(({ p, ss }) => ss.some((s) => isOn(s, p, drafts)))
             const fixed = l.family === 'core' || all.every(({ ss }) => ss.every(noSwitch))
             const live = all.filter(({ p, ss }) => ss.some((s) => isOn(s, p, drafts))).length
+            // The chosen project first, else the newest one that has it.
+            const from = all.find((x) => x.p.id === project.id) ?? all[0]
+            const one = l.family !== 'core' && from && from.ss.length === 1 && (from.ss[0]!.items.length === 1 || from.ss[0]!.id.startsWith('plugin:')) ? from.ss[0]!.items[0] : undefined
+            const show = () => {
+              if (!one) return setPicked(picked === l.id ? '' : l.id)
+              if (from!.p.id !== project.id) { select(from!.p.id); setPage(0) }
+              open(targetOf(one))
+            }
+            const marked = one ? target !== null && target.name === targetOf(one).name && target.kind === targetOf(one).kind : picked === l.id
             return (
               <Fragment key={l.id}>
-                <div className={`feeder ${l.family}${picked === l.id ? ' picked' : ''}`}>
-                  <button type="button" className="feeder-name" aria-pressed={picked === l.id} onClick={() => setPicked(picked === l.id ? '' : l.id)}><b>{l.name}</b><small>{l.family === 'core' ? l.note : `On in ${live} of ${projects.length}`}</small></button>
+                <div className={`feeder ${l.family}${marked ? ' picked' : ''}`}>
+                  <button type="button" className="feeder-name" aria-pressed={marked} aria-label={one ? `Edit ${l.name}` : `Show ${l.name}`} onClick={show}><b>{l.name}<Icon name={one ? 'edit' : 'right'} size={13} /></b><small>{l.family === 'core' ? l.note : `On in ${live} of ${plural(all.length, 'project')}`}</small></button>
                   {fixed ? <Locked label={l.family === 'core' ? 'Fixed' : 'No switch'} /> : <Switch on={anyOn} label={`${l.name} in all ${all.length} projects`} onChange={(v) => (all.length > 1 && !v ? setAsking(l.id) : lever.apply(setLine(l, v)))} onPreview={(s) => lever.preview(s ? setLine(l, !anyOn) : null)} />}
                 </div>
                 {asking === l.id ? (
@@ -131,7 +139,7 @@ export function Grid(props: ScreenProps) {
                   const on = ss.some((s) => isOn(s, p, drafts))
                   const idle = idleTool(ss)
                   const tokens = on ? ss.reduce((n, s) => n + liveTokens(s, p, drafts), 0) : sum(ss)
-                  const body = <><span className="lever" aria-hidden="true"><i /></span><span className="cell-size">{k(tokens)}</span><span className="cell-bar"><i style={{ width: `${Math.min(100, Math.max(3, (tokens / max) * 100))}%` }} /></span></>
+                  const body = <>{fixed ? <Icon name="lock" size={14} /> : <Mini on={on} />}<span className="cell-size">{k(tokens)}</span></>
                   if (fixed) return <span key={p.id} className={`cell ${l.family} fixed${here}`}>{body}</span>
                   return (
                     <button key={p.id} type="button" role="switch" aria-checked={on} aria-label={`${l.name} in ${names.get(p.id)}, ${k(tokens)}${idle ? ', no use found' : ''}`}
@@ -150,7 +158,7 @@ export function Grid(props: ScreenProps) {
       <aside className="panel">
         <ScopeBar lever={lever} />
         <PreviewLine lever={lever} />
-        <div className="legend"><span><i className="k-live" />On</span><span><i className="k-idle" />On, no use found</span><span><i className="k-cut" />Off</span><span><i className="k-none" />Empty: does not load</span><span><Icon name="lock" size={13} />Fixed</span></div>
+        <div className="legend"><span><Mini on />On, and its tokens</span><span><Mini on={false} />Off</span><span className="k-idle">Orange: no use found</span><span>Empty: does not load</span></div>
         <div className="inside">
           <h2>{line ? `${line.name}, here` : lever.unused.length ? 'No use found here' : 'Everything here'}</h2>
           {detail.length > 0 ? <SourceList key={line?.id ?? 'idle'} sources={detail} project={project} lever={lever} /> : <p className="lead">This does not load in {names.get(project.id)}.</p>}

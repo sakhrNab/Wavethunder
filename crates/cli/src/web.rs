@@ -66,7 +66,8 @@ fn reply(req: Request, status: u16, kind: &str, body: Vec<u8>) {
     let _ = req.respond(r);
 }
 
-const BODY_LIMIT: u64 = 1 << 20;
+/// An edited text is sent with the text it started from.
+const BODY_LIMIT: u64 = 5 << 20;
 
 pub fn run(home: &Path, ui: &Path, port: u16) -> std::io::Result<()> {
     let server = Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)?;

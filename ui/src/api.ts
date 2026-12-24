@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Change, Ref, Report, Setup, State } from './model'
+import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
 
 /** The key arrives after '#', with an optional page behind it: `#key/setup`. */
 const [fromUrl = '', page = ''] = location.hash.slice(1).split('/')
@@ -26,10 +26,16 @@ async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Prom
   return (await r.json()) as T
 }
 
-export interface Outcome { done: Change['items']; problems: string[] }
+export interface Outcome { done: Change['items']; files: string[]; problems: string[] }
 export const saveDraft = (setup: string, picks: (Ref & { state: State | null })[]) => call<null>('/api/draft', { setup, picks })
-export const applySetup = (setup: string) => call<Outcome>('/api/apply', { setup })
-export const undoChange = (change: number) => call<Outcome>('/api/undo', { change })
+export const applySetups = (setups: string[]) => call<Outcome>('/api/apply', { setups })
+export const undoVersion = (here: number) => call<Outcome>('/api/undo', { here })
+export const redoVersion = (here: number) => call<Outcome>('/api/redo', { here })
+export const undoOnly = (version: number) => call<Outcome>('/api/undo-only', { version })
+export const goToVersion = (version: number) => call<Outcome>('/api/goto', { version })
+export const readText = (setup: string, file: string) => call<{ text: string }>('/api/text', { setup, file })
+export const editText = (setup: string, file: string, was: string, text: string) => call<Outcome>('/api/edit', { setup, file, was, text })
+export const compare = (change: number) => call<{ path: string; before: string; after: string }[]>('/api/compare', { change })
 
 export type Load<T> = { data: T | null; error: string; busy: boolean }
 
@@ -52,3 +58,4 @@ export function useReport(): [Load<Report>, () => void] {
 }
 /** `version` changes when files may have changed, so the setup is read again. */
 export const useSetup = (id: string, version: number) => useLoad<Setup>(`/api/setup?${id}`, version)
+export const useTimeline = (version: number) => useLoad<TimelineData>('/api/timeline', version)

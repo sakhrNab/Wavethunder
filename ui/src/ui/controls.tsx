@@ -6,7 +6,9 @@ const PATHS = {
   chevron: 'M6 9l6 6 6-6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
-  undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12',
+  undo: 'M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3',
+  redo: 'M15 5l5 5-5 5M20 10H10a5 5 0 0 0 0 10h3',
+  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
   refresh: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',
   close: 'M6 6l12 12M18 6L6 18',
   bolt: 'M13 2L5 13.5h6L10 22l9-12.5h-6.5z',
@@ -51,12 +53,37 @@ export const Switch = ({ on, follows, label, onChange, onPreview }: SwitchProps)
   </button>
 )
 
+/** The switch without its word, for a dense board. The cell around it is the button. */
+export const Mini = ({ on }: { on: boolean }) => <span className={`wt-mini${on ? ' on' : ''}`} aria-hidden="true"><i /></span>
+
+export interface MenuItem { label: string; note: string; disabled?: boolean; onPick: () => void }
+/** A button that opens a short list of actions. */
+export function Menu({ label, title, items }: { label: string; title: string; items: readonly MenuItem[] }) {
+  const [open, setOpen] = useState(false)
+  const [close] = useState(() => () => setOpen(false))
+  const root = useDismiss(open, close)
+  return (
+    <div className="wt-picker" ref={root}>
+      <Button expanded={open} onClick={() => setOpen(!open)}>{label}</Button>
+      {open && (
+        <div className="wt-menu to-left" role="menu" aria-label={title}>
+          <p className="wt-menu-title">{title}</p>
+          <div className="wt-options">
+            {items.map((i) => <button key={i.label} type="button" role="menuitem" disabled={i.disabled} onClick={() => { close(); i.onPick() }}><span className="wt-option-text"><b>{i.label}</b><small>{i.note}</small></span></button>)}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** `Fixed` is Claude Code itself; `No switch` is something only another app can turn off. */
 export const Locked = ({ label = 'Fixed' }: { label?: 'Fixed' | 'No switch' }) => <span className="wt-locked"><Icon name="lock" size={14} />{label}</span>
 
-interface SegmentedProps<T extends string> { label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }
-export const Segmented = <T extends string>({ label, value, options, onChange }: SegmentedProps<T>) => (
-  <div className="wt-segmented" role="group" aria-label={label}>
+/** `quiet` is for filters and tabs; yellow stays for the page you are on. */
+interface SegmentedProps<T extends string> { quiet?: boolean; label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }
+export const Segmented = <T extends string>({ quiet, label, value, options, onChange }: SegmentedProps<T>) => (
+  <div className={quiet ? 'wt-segmented quiet' : 'wt-segmented'} role="group" aria-label={label}>
     {options.map((o) => (
       <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
     ))}
@@ -89,6 +116,7 @@ export const Search = ({ value, label, onChange, autoFocus, controls }: SearchPr
 interface PickerProps { label: string; value: string; options: readonly Option[]; onChange: (v: string) => void }
 
 export function Picker({ label, value, options, onChange }: PickerProps) {
+  const thing = label.toLowerCase()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
@@ -113,7 +141,7 @@ export function Picker({ label, value, options, onChange }: PickerProps) {
       </button>
       {open && (
         <div className="wt-menu">
-          <Search autoFocus value={query} onChange={setQuery} label="Find a project" controls={id} />
+          <Search autoFocus value={query} onChange={setQuery} label={`Find ${/^[aeiou]/.test(thing) ? 'an' : 'a'} ${thing}`} controls={id} />
           <div role="listbox" id={id} aria-label={label} className="wt-options">
             {shown.map((o) => (
               <button key={o.value} type="button" role="option" aria-selected={o.value === value} onClick={() => pick(o.value)}>
@@ -122,7 +150,7 @@ export function Picker({ label, value, options, onChange }: PickerProps) {
                 <span className="wt-option-check">{o.value === value && <Icon name="check" />}</span>
               </button>
             ))}
-            {shown.length === 0 && <p>No project matches "{query}".</p>}
+            {shown.length === 0 && <p>No {thing} matches "{query}".</p>}
           </div>
         </div>
       )}

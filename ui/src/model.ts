@@ -83,7 +83,71 @@ export interface Project {
 }
 export interface Feature { id: string; name: string; edition: 'free' | 'team'; built: boolean }
 export interface Draft extends Ref { setup: string; state: State }
-export interface Report { generated: number; projects: Project[]; features: Feature[]; drafts: Draft[] }
+export interface Report { generated: number; projects: Project[]; features: Feature[]; drafts: Draft[]; versions: Version[]; set: SetMap; /** The version the person is at; 0 is before the first. */ here: number; next: number | null }
+
+/** What each setup sets itself, by project id ('' is global). */
+export type SetMap = Record<string, (Ref & { state: State })[]>
+export interface FileChange { path: string; grew: number }
+export interface Version {
+  id: number
+  number: number
+  at: number
+  /** Not part of how things are now. */
+  undone: boolean
+  /** The number of the version this one only takes back. */
+  undoes: number | null
+  /** It only notes what was changed outside Wavethunder. */
+  outside: boolean
+  /** `setup` is null when that project is gone. */
+  changes: { id: number; setup: string | null; name: string; items: Change['items']; files: FileChange[] }[]
+}
+export interface Seen { item: string; kind: string; name: string }
+/** Sessions oldest first: when, start size, things loaded. */
+export interface Lane { id: string; sessions: [number, number, number[]][] }
+export interface TimelineData { things: Seen[]; projects: Lane[] }
+
+/** One item to open in the side panel. */
+export interface Target { kind: Kinds; ref: string | null; name: string; note?: string; tab?: 'where' | 'text' | 'versions' }
+export function targetOf(i: Item): Target {
+  const s = i.switch
+  if (s?.control === 'plugin') return { kind: 'plugin', ref: refId(s), name: s.key.split('@')[0]! }
+  return { kind: i.kind === 'system' ? 'skill' : i.kind, ref: s && s.control !== 'hooks' && s.control !== 'memory' ? refId(s) : null, name: i.name }
+}
+
+/** A text box only knows one kind of line end. Files with the Windows kind get it back when saved; a mix
+ *  could not be put back, so such a file is only shown. */
+export const lineEnd = (t: string) => (!t.includes('\r') ? '\n' : /[\r\n]/.test(t.replaceAll('\r\n', '')) ? 'mixed' : '\r\n')
+export const toBox = (t: string) => t.replaceAll('\r\n', '\n')
+export const fromBox = (t: string, end: string) => (end === '\r\n' ? t.replaceAll('\n', '\r\n') : t)
+
+/** The same switch as another project sees it. */
+export function inProject(p: Project, s: Switch, set: SetMap): Switch {
+  const mine = p.items.find((i) => i.switch && refId(i.switch) === refId(s))?.switch
+  return mine ?? { ...s, own: set[p.id]?.find((x) => refId(x) === refId(s))?.state ?? 'inherit', shared: false }
+}
+
+/** Clears everything these setups set themselves, and any choice still waiting there. */
+export function reset(d: Drafts, set: SetMap, setups: readonly string[]): Drafts {
+  return { ...d, ...Object.fromEntries(setups.map((id) => [id, Object.fromEntries((set[id] ?? []).map((x) => [refId(x), 'inherit' as State]))])) }
+}
+
+/** The part of two texts that differs, with one line around it. */
+export function lines(before: string, after: string): { kind: 'gone' | 'new' | 'same' | 'cut'; text: string }[] {
+  const [a, b] = [before.split('\n'), after.split('\n')]
+  let top = 0
+  while (top < Math.min(a.length, b.length) && a[top] === b[top]) top++
+  let end = 0
+  while (end < Math.min(a.length, b.length) - top && a.at(-1 - end) === b.at(-1 - end)) end++
+  const same = (text: string | undefined) => (text === undefined ? [] : [{ kind: 'same' as const, text }])
+  return [
+    ...(top > 1 ? [{ kind: 'cut' as const, text: `${plural(top - 1, 'line')} the same` }] : []),
+    ...same(a[top - 1]),
+    ...a.slice(top, a.length - end).map((text) => ({ kind: 'gone' as const, text })),
+    ...b.slice(top, b.length - end).map((text) => ({ kind: 'new' as const, text })),
+    ...(end > 0 ? same(a[a.length - end]) : []),
+    ...(end > 1 ? [{ kind: 'cut' as const, text: `${plural(end - 1, 'line')} the same` }] : []),
+  ]
+}
 
 export function draftsOf(list: readonly Draft[]): Drafts {
   const out: Record<string, Record<string, State>> = {}
@@ -241,9 +305,11 @@ export interface Entry {
   last_used: number | null
   switch: Switch | null
   why: string | null
+  file: string | null
+  editable: boolean
 }
 export interface Session { id: string; start_tokens: number | null; claude_version: string | null; file_bytes: number; file_modified: number }
-export interface Change { id: number; applied_at: number; undone: boolean; items: (Ref & { before: State; after: State })[] }
+export interface Change { items: (Ref & { before: State; after: State })[] }
 export interface Setup {
   id: string
   path: string
@@ -255,7 +321,6 @@ export interface Setup {
   hooks: Switch
   memory: Switch
   sessions: Session[]
-  history: Change[]
 }
 
 /** A name a person recognises for one switch. */

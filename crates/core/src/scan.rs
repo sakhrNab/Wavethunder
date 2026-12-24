@@ -12,6 +12,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -20,7 +21,7 @@ use std::{
 const USE_SESSIONS: usize = 40;
 const START_SESSIONS: usize = 12;
 /// Resumed sessions start with an old conversation, so their first turn is not a startup.
-const RESUMED_ABOVE: u64 = 200_000;
+pub(crate) const RESUMED_ABOVE: u64 = 200_000;
 /// The hook timeline is folded into this many equal steps, so its total is always complete.
 const TIMELINE_STEPS: usize = 160;
 
@@ -58,18 +59,65 @@ pub struct Project {
 }
 
 /// Hook text added during one step (0 to 159) of the sampled session.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Pulse {
     pub at: usize,
     pub when: When,
     pub chars: usize,
 }
 
+/// What was read from each log, so that a log is read again only after it changed. Logs are large, and
+/// every Apply or undo needs a fresh report.
+#[derive(Default)]
+pub struct Logs {
+    starts: Kept<Option<Start>>,
+    uses: Kept<BTreeMap<String, usize>>,
+    hooks: Kept<Hooks>,
+}
+struct Kept<T>(Mutex<BTreeMap<PathBuf, (u64, u64, Arc<T>)>>);
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept(Mutex::default())
+    }
+}
+/// Changed at, bytes, path.
+type Log = (u64, u64, PathBuf);
+impl<T> Kept<T> {
+    fn get(&self, log: &Log, read: impl Fn(&Path) -> T) -> Arc<T> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&log.2).filter(|k| (k.0, k.1) == (log.0, log.1)).map(|k| k.2.clone());
+        known.unwrap_or_else(|| {
+            let new = Arc::new(read(&log.2));
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(log.2.clone(), (log.0, log.1, new.clone()));
+            new
+        })
+    }
+}
+
 pub(crate) struct Start {
     attachments: Vec<Value>,
     pub tokens: u64,
     pub version: Option<String>,
+    pub started: Option<i64>,
     cwd: Option<String>,
+}
+
+impl Start {
+    /// Whether this start lists what it loaded. A resumed session does not.
+    pub(crate) fn complete(&self) -> bool {
+        self.tokens < RESUMED_ABOVE && self.attachments.iter().any(|a| a["type"] == "skill_listing" || a["type"] == "instructions")
+    }
+
+    pub(crate) fn build(&self, home: &Path, path: &Path, servers: &[String]) -> Builder {
+        let mut b = Builder::default();
+        for a in &self.attachments {
+            // Repeating hooks are averaged over a longer session, not taken from one message.
+            let repeating = a["hookEvent"].as_str().is_some_and(|e| hook_when(e) != When::Startup);
+            if !repeating {
+                b.attachment(a, home, path, servers);
+            }
+        }
+        b
+    }
 }
 
 pub(crate) fn secs(t: SystemTime) -> u64 {
@@ -84,11 +132,22 @@ fn lines(path: &Path) -> impl Iterator<Item = String> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
+/// Seconds since 1970 of a time like `2026-12-24T16:40:00.123Z`.
+fn epoch(t: &str) -> Option<i64> {
+    let n = |a: usize, b: usize| t.get(a..b)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    // Days since 1970, with the year starting in March so that leap days come last.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468;
+    Some(days * 86_400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
+}
+
 pub(crate) fn read_start(path: &Path) -> Option<Start> {
-    let (mut attachments, mut version, mut cwd) = (Vec::new(), None, None);
+    let (mut attachments, mut version, mut cwd, mut started) = (Vec::new(), None, None, None);
     for line in lines(path) {
         let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
         version = version.or_else(|| d["version"].as_str().map(str::to_string));
+        started = started.or_else(|| d["timestamp"].as_str().and_then(epoch));
         cwd = cwd.or_else(|| d["cwd"].as_str().map(str::to_string));
         match d["type"].as_str() {
             Some("attachment") => attachments.push(d["attachment"].clone()),
@@ -99,7 +158,7 @@ pub(crate) fn read_start(path: &Path) -> Option<Start> {
                     .filter_map(|k| u[*k].as_u64())
                     .sum();
                 if tokens > 0 {
-                    return Some(Start { attachments, tokens, version, cwd });
+                    return Some(Start { attachments, tokens, version, started, cwd });
                 }
             }
             _ => {}
@@ -109,7 +168,8 @@ pub(crate) fn read_start(path: &Path) -> Option<Start> {
 }
 
 /// Counts tool use by server, skill and subagent.
-fn count_use(path: &Path, used: &mut BTreeMap<String, usize>) {
+fn count_use(path: &Path) -> BTreeMap<String, usize> {
+    let mut used = BTreeMap::new();
     for line in lines(path).filter(|l| l.contains("\"tool_use\"")) {
         let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
         for c in d["message"]["content"].as_array().into_iter().flatten() {
@@ -127,6 +187,7 @@ fn count_use(path: &Path, used: &mut BTreeMap<String, usize>) {
             }
         }
     }
+    used
 }
 
 /// Hook text over a whole session, plus the hook records for the repeating items.
@@ -197,8 +258,8 @@ fn fold(raw: Vec<Pulse>, messages: usize) -> Vec<Pulse> {
     steps.into_iter().map(|((at, when), chars)| Pulse { at, when, chars }).collect()
 }
 
-fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
-    let mut files: Vec<(u64, u64, PathBuf)> = fs::read_dir(dir)
+fn measure(dir: &Path, home: &Path, config: &Value, logs: &Logs) -> Option<Project> {
+    let mut files: Vec<Log> = fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
@@ -210,29 +271,25 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
     let start = files
         .iter()
         .take(START_SESSIONS)
-        .filter_map(|f| read_start(&f.2))
-        .find(|s| s.tokens < RESUMED_ABOVE && s.attachments.iter().any(|a| a["type"] == "skill_listing" || a["type"] == "instructions"))?;
+        .map(|f| logs.starts.get(f, read_start))
+        .find(|s| s.as_ref().as_ref().is_some_and(Start::complete))?;
+    let start = start.as_ref().as_ref()?;
     let cwd = start.cwd.clone()?;
     let path = Path::new(&cwd);
 
-    let mut used = BTreeMap::new();
+    let mut used: BTreeMap<String, usize> = BTreeMap::new();
     let sample = &files[..files.len().min(USE_SESSIONS)];
     for f in sample {
-        count_use(&f.2, &mut used);
+        for (k, n) in logs.uses.get(f, count_use).iter() {
+            *used.entry(k.clone()).or_default() += n;
+        }
     }
 
     let (shared, own) = (mcp_json(path), own_servers(config, path));
     let servers = [shared.clone(), own.clone()].concat();
-    let mut b = Builder::default();
-    for a in &start.attachments {
-        // Repeating hooks are averaged over a longer session below, not taken from one message.
-        let repeating = a["hookEvent"].as_str().is_some_and(|e| hook_when(e) != When::Startup);
-        if !repeating {
-            b.attachment(a, home, path, &servers);
-        }
-    }
+    let mut b = start.build(home, path, &servers);
     let longest = sample.iter().max_by_key(|f| f.1)?;
-    let hooks = read_hooks(&longest.2);
+    let hooks = logs.hooks.get(longest, read_hooks);
     hooks.records.iter().for_each(|r| b.hook(r));
     let mut items = b.finish(&used);
     let layers = Layers::project(home, path, config);
@@ -255,20 +312,25 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
         path: cwd.replace(&*home.to_string_lossy(), "~"),
         sessions: files.len(),
         last_used,
-        version: start.version,
+        version: start.version.clone(),
         start_tokens: start.tokens,
         unexplained_tokens: start.tokens as i64 - explained as i64,
         use_sessions: sample.len(),
         items,
-        timeline: hooks.timeline,
+        timeline: hooks.timeline.clone(),
         timeline_messages: hooks.messages,
-        compactions: hooks.compactions,
+        compactions: hooks.compactions.clone(),
     })
 }
 
 /// Measures every project Claude Code has history for. `home` is a parameter so tests never touch
 /// the real one.
 pub fn scan(home: &Path) -> Report {
+    scan_again(home, &Logs::default())
+}
+
+/// The same, reading only logs that changed since `logs` was filled.
+pub fn scan_again(home: &Path, logs: &Logs) -> Report {
     let config: Value = fs::read_to_string(home.join(".claude.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let dirs: Vec<PathBuf> = fs::read_dir(home.join(".claude/projects")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     let workers = thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 6);
@@ -276,7 +338,7 @@ pub fn scan(home: &Path) -> Report {
         let handles: Vec<_> = (0..workers)
             .map(|w| {
                 let (dirs, config) = (&dirs, &config);
-                s.spawn(move || dirs.iter().skip(w).step_by(workers).filter_map(|d| measure(d, home, config)).collect::<Vec<_>>())
+                s.spawn(move || dirs.iter().skip(w).step_by(workers).filter_map(|d| measure(d, home, config, logs)).collect::<Vec<_>>())
             })
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
@@ -293,6 +355,14 @@ pub fn by_scope(p: &Project, scope: Scope) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_are_read_across_leap_days() {
+        assert_eq!(epoch("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(epoch("2024-02-29T12:00:00.5Z"), Some(1_709_208_000));
+        assert_eq!(epoch("2026-12-24T16:40:05.123Z"), Some(1_798_130_405));
+        assert_eq!(epoch("yesterday"), None);
+    }
 
     #[test]
     fn folding_a_long_session_keeps_every_character() {

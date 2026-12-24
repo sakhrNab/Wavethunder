@@ -38,5 +38,8 @@
 .wt-source-more .wt-button { justify-self: start; }
 .wt-source-more p { font-size: 14px; color: var(--soft); }
 .wt-source-more ul { max-height: 220px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; font-size: 14px; }
-.wt-source-more ul li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 8px 3px 0; color: var(--soft); overflow-wrap: anywhere; }
-.wt-source-more ul span:last-child { font-variant-numeric: tabular-nums; }
+.wt-source-more ul li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 8px 3px 0; color: var(--soft); overflow-wrap: anywhere; }
+.wt-source-more ul li > span { font-variant-numeric: tabular-nums; }
+.wt-source-more ul li > :first-child { flex: 1; min-width: 0; }
+.wt-item { font: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 2px 0; cursor: pointer; overflow-wrap: anywhere; }
+.wt-item:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }

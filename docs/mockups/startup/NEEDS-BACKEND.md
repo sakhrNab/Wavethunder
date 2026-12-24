@@ -9,4 +9,6 @@
 - **Something switched on that the last session did not have** is not in the start total until the next session.
 - **Hooks written inside a skill or subagent** are not listed.
 
-Switches, saved choices, Apply, safety copies, history and undo are built: see `docs/DATA.md`.
+- **The Timeline** shows sessions of the last 90 days whose record lists what they loaded. Resumed sessions have no list.
+
+Versions, text editing, resets, switches, saved choices, Apply, safety copies, history and undo are built: see `docs/DATA.md`.

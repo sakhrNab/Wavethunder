@@ -1,13 +1,13 @@
 //! Wavethunder's own memory, in one SQLite file on this computer.
 //!
 //! What it keeps: the setups it knows, the things that can be switched, choices not applied yet, and
-//! every applied change with its value before and after. Claude Code's files stay the truth for what
+//! every applied change with its value or text before and after. Claude Code's files stay the truth for what
 //! is switched on now, so they are read each time and never copied in here.
 
 use crate::controls::{Control, Old, Ref, State};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path, time::Duration};
 
 /// One step per version; never edit a step that has shipped, add the next one.
 const STEPS: &[&str] = &["
@@ -64,18 +64,110 @@ UPDATE change_items SET undone_at = (SELECT undone_at FROM changes WHERE id = ch
 ALTER TABLE changes DROP COLUMN undone_at;
 -- 0 while the files are being written; checked against the files afterwards, also after a crash
 ALTER TABLE changes ADD COLUMN settled INTEGER NOT NULL DEFAULT 1 CHECK (settled IN (0, 1));
+", "
+CREATE TABLE versions (                  -- one press of Apply or Save, over one or many setups
+  id INTEGER PRIMARY KEY,
+  parent_id INTEGER REFERENCES versions(id),  -- the version it was made on; none for the first
+  undoes_id INTEGER REFERENCES versions(id),  -- set when it only takes back that one
+  made_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  -- 0 while the files are being written; checked against the files afterwards, also after a crash
+  settled INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1))
+) STRICT;
+INSERT INTO versions (id, parent_id, made_at, settled)
+  SELECT c.id, (SELECT max(i.change_id) FROM change_items i JOIN changes p ON p.id = i.change_id WHERE p.id < c.id AND p.settled = 1 AND i.undone_at IS NULL), c.applied_at, c.settled FROM changes c ORDER BY c.id;
+CREATE TABLE place (                     -- one row: where the person is among the versions
+  one INTEGER PRIMARY KEY CHECK (one = 1),
+  here INTEGER REFERENCES versions(id),  -- none: before the first
+  line INTEGER REFERENCES versions(id),  -- the end of the line that Redo follows
+  going INTEGER                          -- where the files are being taken right now, 0 for before the first
+) STRICT;
+INSERT INTO place SELECT 1, max(i.change_id), max(i.change_id), NULL FROM change_items i JOIN changes c ON c.id = i.change_id WHERE i.undone_at IS NULL AND c.settled = 1;
+ALTER TABLE changes ADD COLUMN version_id INTEGER REFERENCES versions(id) ON DELETE CASCADE;
+UPDATE changes SET version_id = id;
+CREATE INDEX changes_by_version ON changes(version_id);
+ALTER TABLE changes DROP COLUMN settled;
+ALTER TABLE change_items DROP COLUMN undone_at;
+ALTER TABLE change_items ADD COLUMN new TEXT;  -- exactly what stood in the file afterwards, as JSON
+
+CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE) STRICT;
+CREATE TABLE change_files (              -- a text edited here, whole, before and after
+  change_id INTEGER NOT NULL REFERENCES changes(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  PRIMARY KEY (change_id, file_id)
+) STRICT;
+
+CREATE TABLE things (                    -- anything a session was seen to load
+  id INTEGER PRIMARY KEY,
+  item TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL
+) STRICT;
+CREATE TABLE session_things (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  thing_id INTEGER NOT NULL REFERENCES things(id),
+  PRIMARY KEY (session_id, thing_id)
+) STRICT, WITHOUT ROWID;
+-- 0: not read yet, 1: its list is in session_things, 2: it has no complete list (for example resumed)
+ALTER TABLE sessions ADD COLUMN started_at INTEGER;
+ALTER TABLE sessions ADD COLUMN listed INTEGER NOT NULL DEFAULT 0 CHECK (listed IN (0, 1, 2));
+", "
+-- 1 when it only notes what was changed outside Wavethunder since the version before
+ALTER TABLE versions ADD COLUMN outside INTEGER NOT NULL DEFAULT 0 CHECK (outside IN (0, 1));
+ALTER TABLE place ADD COLUMN going_line INTEGER;       -- the line that will be followed once it arrives
+ALTER TABLE change_items ADD COLUMN root TEXT;         -- the folder whose settings hold the switch; folders of one repository share it
+", "
+ALTER TABLE change_files ADD COLUMN real TEXT;         -- the file behind any link, as it was at that moment
 "];
 
 pub struct Store {
     db: Connection,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
+pub struct Version {
+    pub id: i64,
+    pub made_at: i64,
+    pub undoes: Option<i64>,
+    /// It only notes what was changed outside Wavethunder.
+    pub outside: bool,
+    pub changes: Vec<Change>,
+}
+
+/// What a version did in one setup.
+#[derive(Debug, Clone, Serialize)]
 pub struct Change {
     pub id: i64,
-    pub applied_at: i64,
-    pub undone: bool,
+    pub setup: String,
     pub items: Vec<ChangeItem>,
+    pub files: Vec<FileChange>,
+}
+
+/// Texts can be long and private, so lists carry only their growth in characters.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    /// The file behind any link when it was written. A link can point elsewhere by now.
+    #[serde(skip)]
+    pub real: Option<String>,
+    pub grew: i64,
+}
+
+/// 0 stands for "before the first version".
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    pub here: i64,
+    pub line: i64,
+    /// Where the files are being taken right now, and the line that goes with it.
+    pub going: Option<(i64, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Thing {
+    pub item: String,
+    pub kind: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,18 +176,26 @@ pub struct ChangeItem {
     pub what: Ref,
     pub before: State,
     pub after: State,
+    /// Exactly what stood in the file, before and after.
     #[serde(skip)]
     pub old: Option<Old>,
-    pub undone: bool,
+    #[serde(skip)]
+    pub new: Option<Old>,
+    /// The folder whose settings hold it. Folders of one repository share theirs.
+    #[serde(skip)]
+    pub root: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Session {
     pub id: String,
     pub start_tokens: Option<i64>,
+    pub started_at: Option<i64>,
     pub claude_version: Option<String>,
     pub file_bytes: i64,
     pub file_modified: i64,
+    #[serde(skip)]
+    pub listed: i64,
 }
 
 type Res<T> = Result<T, String>;
@@ -179,25 +279,79 @@ impl Store {
         Ok(out)
     }
 
-    /// Notes what is about to be written, before it is. Adds to `change` when one press of Apply
-    /// touches a second file.
-    pub fn record(&mut self, change: Option<i64>, setup: &str, items: &[ChangeItem]) -> Res<i64> {
+    /// Starts a version on top of where the person is. `close` ends it.
+    pub fn version(&self, undoes: Option<i64>, outside: bool) -> Res<i64> {
+        self.db.execute("INSERT INTO versions (parent_id, undoes_id, outside) SELECT here, ?1, ?2 FROM place", params![undoes, outside]).map_err(say)?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// Ends a version once its changes are checked. An empty one is cleared away.
+    pub fn close(&mut self, version: i64) -> Res<()> {
         let tx = self.db.transaction().map_err(say)?;
-        let change = match change {
-            Some(c) => c,
-            None => {
-                let s = setup_id(&tx, setup)?;
-                tx.execute("INSERT INTO changes (setup_id, settled) VALUES (?1, 0)", [s]).map_err(say)?;
-                tx.last_insert_rowid()
-            }
-        };
+        tx.execute("DELETE FROM changes WHERE version_id = ?1 AND NOT EXISTS (SELECT 1 FROM change_items WHERE change_id = changes.id) AND NOT EXISTS (SELECT 1 FROM change_files WHERE change_id = changes.id)", [version]).map_err(say)?;
+        if tx.execute("DELETE FROM versions WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM changes WHERE version_id = ?1)", [version]).map_err(say)? == 0 {
+            tx.execute("UPDATE versions SET settled = 1 WHERE id = ?1", [version]).map_err(say)?;
+            tx.execute("UPDATE place SET here = ?1, line = ?1", [version]).map_err(say)?;
+        }
+        tx.commit().map_err(say)
+    }
+
+    /// Versions whose writing was cut short.
+    pub fn open_versions(&self) -> Res<Vec<i64>> {
+        let mut q = self.db.prepare("SELECT id FROM versions WHERE settled = 0 ORDER BY id").map_err(say)?;
+        q.query_map([], |r| r.get(0)).and_then(Iterator::collect).map_err(say)
+    }
+
+    pub fn place(&self) -> Res<Place> {
+        self.db.query_row("SELECT COALESCE(here, 0), COALESCE(line, 0), going, COALESCE(going_line, line, 0) FROM place", [], |r| {
+            let going: Option<i64> = r.get(2)?;
+            Ok(Place { here: r.get(0)?, line: r.get(1)?, going: going.map(|g| r.get(3).map(|l| (g, l))).transpose()? })
+        }).map_err(say)
+    }
+
+    pub fn move_to(&self, here: i64, line: i64) -> Res<()> {
+        self.db.execute("UPDATE place SET here = NULLIF(?1, 0), line = NULLIF(?2, 0), going = NULL, going_line = NULL", [here, line]).map_err(say).map(|_| ())
+    }
+
+    pub fn going(&self, to: Option<(i64, i64)>) -> Res<()> {
+        self.db.execute("UPDATE place SET going = ?1, going_line = ?2", params![to.map(|t| t.0), to.map(|t| t.1)]).map_err(say).map(|_| ())
+    }
+
+    /// A version and all it was made on. These are the ones in force when the person is there.
+    pub fn path(&self, version: i64) -> Res<BTreeSet<i64>> {
+        let mut q = self
+            .db
+            .prepare_cached("WITH RECURSIVE up(id) AS (SELECT id FROM versions WHERE id = ?1 UNION ALL SELECT v.parent_id FROM versions v JOIN up ON up.id = v.id WHERE v.parent_id IS NOT NULL) SELECT id FROM up")
+            .map_err(say)?;
+        q.query_map([version], |r| r.get(0)).and_then(Iterator::collect).map_err(say)
+    }
+
+    /// Notes a text that is about to be written, before it is.
+    pub fn record_file(&mut self, version: i64, setup: &str, path: &str, real: &str, before: &str, after: &str) -> Res<i64> {
+        let tx = self.db.transaction().map_err(say)?;
+        let change = change_id(&tx, version, setup)?;
+        tx.execute("INSERT INTO files (path) VALUES (?1) ON CONFLICT DO NOTHING", [path]).map_err(say)?;
+        tx.execute("INSERT INTO change_files (change_id, file_id, before, after, real) SELECT ?1, id, ?3, ?4, ?5 FROM files WHERE path = ?2", params![change, path, before, after, real]).map_err(say)?;
+        tx.commit().map_err(say)?;
+        Ok(change)
+    }
+
+    /// For a text that was not written after all.
+    pub fn forget_file(&self, change: i64, path: &str) -> Res<()> {
+        self.db.execute("DELETE FROM change_files WHERE change_id = ?1 AND file_id = (SELECT id FROM files WHERE path = ?2)", params![change, path]).map_err(say).map(|_| ())
+    }
+
+    /// Notes switches that are about to be written, before they are.
+    pub fn record(&mut self, version: i64, setup: &str, items: &[ChangeItem]) -> Res<i64> {
+        let tx = self.db.transaction().map_err(say)?;
+        let change = change_id(&tx, version, setup)?;
+        let json = |o: &Option<Old>| o.as_ref().map(serde_json::to_string).transpose().map_err(|e| e.to_string());
         for i in items {
             let id = resource_id(&tx, &i.what)?;
-            let old = i.old.as_ref().map(serde_json::to_string).transpose().map_err(|e| e.to_string())?;
             tx.execute(
-                "INSERT INTO change_items (change_id, resource_id, before, after, old) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT DO UPDATE SET before = excluded.before, old = excluded.old",
-                params![change, id, i.before.as_str(), i.after.as_str(), old],
+                "INSERT INTO change_items (change_id, resource_id, before, after, old, new, root) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT DO UPDATE SET before = excluded.before, old = excluded.old, new = excluded.new",
+                params![change, id, i.before.as_str(), i.after.as_str(), json(&i.old)?, json(&i.new)?, i.root],
             )
             .map_err(say)?;
         }
@@ -205,7 +359,7 @@ impl Store {
         Ok(change)
     }
 
-    /// Keeps the items that really are in the files, and clears the choices they carried out. A
+    /// Keeps the switches that really are in the files, and clears the choices they carried out. A
     /// choice made since then stays.
     pub fn settle(&mut self, change: i64, kept: &[ChangeItem]) -> Res<()> {
         let all = self.items(change)?;
@@ -219,88 +373,105 @@ impl Store {
             }
             .map_err(say)?;
         }
-        tx.execute("DELETE FROM changes WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM change_items WHERE change_id = ?1)", [change]).map_err(say)?;
-        tx.execute("UPDATE changes SET settled = 1 WHERE id = ?1", [change]).map_err(say)?;
         tx.commit().map_err(say)
     }
 
-    /// Changes whose writing was cut short, in one setup or in all, at least `age` seconds old.
-    pub fn unsettled(&self, setup: Option<&str>, age: i64) -> Res<Vec<i64>> {
-        let mut q = self
-            .db
-            .prepare("SELECT c.id FROM changes c JOIN setups s ON s.id = c.setup_id WHERE c.settled = 0 AND c.applied_at <= unixepoch() - ?1 AND (?2 IS NULL OR s.path = ?2) ORDER BY c.id")
-            .map_err(say)?;
-        q.query_map(params![age, setup], |r| r.get(0)).and_then(Iterator::collect).map_err(say)
-    }
-
-    pub fn undone(&self, change: i64, which: &[Ref]) -> Res<()> {
-        for r in which {
-            self.db
-                .execute(
-                    "UPDATE change_items SET undone_at = unixepoch() WHERE change_id = ?1 AND resource_id = (SELECT id FROM resources WHERE control = ?2 AND key = ?3)",
-                    params![change, r.control.as_str(), r.key],
-                )
-                .map_err(say)?;
+    /// Every finished version, oldest first.
+    pub fn versions(&self) -> Res<Vec<Version>> {
+        let mut q = self.db.prepare_cached("SELECT id, made_at, undoes_id, outside FROM versions WHERE settled = 1 ORDER BY id").map_err(say)?;
+        let mut all: Vec<Version> = q.query_map([], |r| Ok(Version { id: r.get(0)?, made_at: r.get(1)?, undoes: r.get(2)?, outside: r.get(3)?, changes: Vec::new() })).and_then(Iterator::collect).map_err(say)?;
+        for v in &mut all {
+            v.changes = self.changes(v.id)?;
         }
-        Ok(())
+        Ok(all)
     }
 
-    pub fn items(&self, change: i64) -> Res<Vec<ChangeItem>> {
+    pub fn changes(&self, version: i64) -> Res<Vec<Change>> {
+        let mut q = self.db.prepare_cached("SELECT c.id, s.path FROM changes c JOIN setups s ON s.id = c.setup_id WHERE c.version_id = ?1 ORDER BY c.id").map_err(say)?;
+        let heads: Vec<(i64, String)> = q.query_map([version], |r| Ok((r.get(0)?, r.get(1)?))).and_then(Iterator::collect).map_err(say)?;
+        heads.into_iter().map(|(id, setup)| Ok(Change { id, setup, items: self.items(id)?, files: self.files(id)? })).collect()
+    }
+
+    fn files(&self, change: i64) -> Res<Vec<FileChange>> {
         let mut q = self
             .db
-            .prepare_cached("SELECT r.control, r.key, i.before, i.after, i.old, i.undone_at IS NOT NULL FROM change_items i JOIN resources r ON r.id = i.resource_id WHERE i.change_id = ?1 ORDER BY r.control, r.key")
+            .prepare_cached("SELECT f.path, length(c.after) - length(c.before), c.real FROM change_files c JOIN files f ON f.id = c.file_id WHERE c.change_id = ?1 ORDER BY f.path")
             .map_err(say)?;
-        q.query_map([change], |r| {
-            let old: Option<String> = r.get(4)?;
-            Ok(ChangeItem { what: get_ref(r, 0)?, before: get_state(r, 2)?, after: get_state(r, 3)?, old: old.and_then(|t| serde_json::from_str(&t).ok()), undone: r.get(5)? })
-        })
-        .and_then(Iterator::collect)
-        .map_err(say)
+        q.query_map([change], |r| Ok(FileChange { path: r.get(0)?, grew: r.get(1)?, real: r.get(2)? })).and_then(Iterator::collect).map_err(say)
     }
 
-    pub fn history(&self, setup: &str) -> Res<Vec<Change>> {
+    /// An edited text, before and after.
+    pub fn text(&self, change: i64, path: &str) -> Res<(String, String)> {
+        self.db
+            .prepare_cached("SELECT c.before, c.after FROM change_files c JOIN files f ON f.id = c.file_id WHERE c.change_id = ?1 AND f.path = ?2")
+            .and_then(|mut q| q.query_row(params![change, path], |r| Ok((r.get(0)?, r.get(1)?))))
+            .map_err(say)
+    }
+
+    pub fn edited(&self, change: i64) -> Res<Vec<String>> {
+        Ok(self.files(change)?.into_iter().map(|f| f.path).collect())
+    }
+
+    fn items(&self, change: i64) -> Res<Vec<ChangeItem>> {
         let mut q = self
             .db
-            .prepare("SELECT c.id, c.applied_at FROM changes c JOIN setups s ON s.id = c.setup_id WHERE s.path = ?1 AND c.settled = 1 ORDER BY c.id DESC LIMIT 50")
+            .prepare_cached("SELECT r.control, r.key, i.before, i.after, i.old, i.new, i.root FROM change_items i JOIN resources r ON r.id = i.resource_id WHERE i.change_id = ?1 ORDER BY r.control, r.key")
             .map_err(say)?;
-        let heads: Vec<(i64, i64)> = q.query_map([setup], |r| Ok((r.get(0)?, r.get(1)?))).and_then(Iterator::collect).map_err(say)?;
-        heads
-            .into_iter()
-            .map(|(id, applied_at)| {
-                let items = self.items(id)?;
-                Ok(Change { id, applied_at, undone: items.iter().all(|i| i.undone), items })
-            })
-            .collect()
-    }
-
-    /// The folder a change belongs to.
-    pub fn change_setup(&self, change: i64) -> Res<Option<String>> {
-        self.db.query_row("SELECT s.path FROM changes c JOIN setups s ON s.id = c.setup_id WHERE c.id = ?1", [change], |r| r.get(0)).optional().map_err(say)
+        let json = |t: Option<String>| t.and_then(|t| serde_json::from_str(&t).ok());
+        q.query_map([change], |r| Ok(ChangeItem { what: get_ref(r, 0)?, before: get_state(r, 2)?, after: get_state(r, 3)?, old: json(r.get(4)?), new: json(r.get(5)?), root: r.get(6)? }))
+            .and_then(Iterator::collect)
+            .map_err(say)
     }
 
     pub fn session(&self, id: &str) -> Res<Option<Session>> {
-        self.db.query_row("SELECT id, start_tokens, claude_version, file_bytes, file_modified FROM sessions WHERE id = ?1", [id], get_session).optional().map_err(say)
+        self.db.query_row("SELECT id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at FROM sessions WHERE id = ?1", [id], get_session).optional().map_err(say)
     }
 
-    pub fn save_sessions(&mut self, setup: &str, list: &[Session]) -> Res<()> {
+    /// Saves measured sessions, each with the things it loaded when those were read.
+    pub fn save_sessions(&mut self, setup: &str, list: &[(Session, Vec<Thing>)]) -> Res<()> {
         let tx = self.db.transaction().map_err(say)?;
         let s = setup_id(&tx, setup)?;
-        for x in list {
+        for (x, things) in list {
             tx.execute(
-                "INSERT INTO sessions VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO UPDATE SET
-                   setup_id = excluded.setup_id, start_tokens = excluded.start_tokens, claude_version = excluded.claude_version,
-                   file_bytes = excluded.file_bytes, file_modified = excluded.file_modified",
-                params![x.id, s, x.start_tokens, x.claude_version, x.file_bytes, x.file_modified],
+                "INSERT INTO sessions (id, setup_id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT (id) DO UPDATE SET setup_id = excluded.setup_id, start_tokens = excluded.start_tokens, claude_version = excluded.claude_version,
+                   file_bytes = excluded.file_bytes, file_modified = excluded.file_modified, listed = excluded.listed, started_at = excluded.started_at",
+                params![x.id, s, x.start_tokens, x.claude_version, x.file_bytes, x.file_modified, x.listed, x.started_at],
             )
             .map_err(say)?;
+            for t in things {
+                tx.prepare_cached("INSERT INTO things (item, kind, name) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING").and_then(|mut q| q.execute([&t.item, &t.kind, &t.name])).map_err(say)?;
+                tx.prepare_cached("INSERT INTO session_things SELECT ?1, id FROM things WHERE item = ?2 ON CONFLICT DO NOTHING").and_then(|mut q| q.execute([&x.id, &t.item])).map_err(say)?;
+            }
         }
         tx.commit().map_err(say)
+    }
+
+    pub fn things(&self) -> Res<Vec<(i64, Thing)>> {
+        let mut q = self.db.prepare("SELECT id, item, kind, name FROM things ORDER BY id").map_err(say)?;
+        q.query_map([], |r| Ok((r.get(0)?, Thing { item: r.get(1)?, kind: r.get(2)?, name: r.get(3)? }))).and_then(Iterator::collect).map_err(say)
+    }
+
+    pub fn session_things(&self, session: &str) -> Res<Vec<i64>> {
+        let mut q = self.db.prepare_cached("SELECT thing_id FROM session_things WHERE session_id = ?1").map_err(say)?;
+        q.query_map([session], |r| r.get(0)).and_then(Iterator::collect).map_err(say)
     }
 }
 
 fn setup_id(tx: &Transaction, path: &str) -> Res<i64> {
     tx.execute("INSERT INTO setups (path) VALUES (?1) ON CONFLICT DO NOTHING", [path]).map_err(say)?;
     tx.query_row("SELECT id FROM setups WHERE path = ?1", [path], |r| r.get(0)).map_err(say)
+}
+
+/// The part of a version that belongs to one setup.
+fn change_id(tx: &Transaction, version: i64, setup: &str) -> Res<i64> {
+    let s = setup_id(tx, setup)?;
+    let known = tx.query_row("SELECT id FROM changes WHERE version_id = ?1 AND setup_id = ?2", [version, s], |r| r.get(0)).optional().map_err(say)?;
+    if let Some(id) = known {
+        return Ok(id);
+    }
+    tx.execute("INSERT INTO changes (setup_id, version_id) VALUES (?1, ?2)", [s, version]).map_err(say)?;
+    Ok(tx.last_insert_rowid())
 }
 
 fn resource_id(tx: &Transaction, r: &Ref) -> Res<i64> {
@@ -321,7 +492,7 @@ fn get_state(r: &rusqlite::Row, at: usize) -> rusqlite::Result<State> {
 }
 
 fn get_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
-    Ok(Session { id: r.get(0)?, start_tokens: r.get(1)?, claude_version: r.get(2)?, file_bytes: r.get(3)?, file_modified: r.get(4)? })
+    Ok(Session { id: r.get(0)?, start_tokens: r.get(1)?, claude_version: r.get(2)?, file_bytes: r.get(3)?, file_modified: r.get(4)?, listed: r.get(5)?, started_at: r.get(6)? })
 }
 
 #[cfg(test)]
@@ -346,17 +517,57 @@ mod tests {
         let mut s = Store::in_memory().unwrap();
         let r = Ref::new(Control::Hooks, "all");
         s.draft("/a", &[(r.clone(), Some(State::Off))]).unwrap();
-        let item = ChangeItem { what: r.clone(), before: State::Inherit, after: State::Off, old: None, undone: false };
-        let id = s.record(None, "/a", std::slice::from_ref(&item)).unwrap();
-        assert!(s.history("/a").unwrap().is_empty() && s.drafts().unwrap().len() == 1, "not before the file is checked");
+        let item = ChangeItem { what: r.clone(), before: State::Inherit, after: State::Off, old: None, new: None, root: None };
+        let v = s.version(None, false).unwrap();
+        let id = s.record(v, "/a", std::slice::from_ref(&item)).unwrap();
+        assert!(s.versions().unwrap().is_empty() && s.drafts().unwrap().len() == 1, "not before the file is checked");
         s.draft("/a", &[(r.clone(), Some(State::On))]).unwrap();
         s.settle(id, std::slice::from_ref(&item)).unwrap();
+        s.close(v).unwrap();
         assert_eq!(s.drafts().unwrap()["/a"][&r], State::On, "a newer choice stays");
-        let lost = s.record(None, "/a", &[item]).unwrap();
+        let empty = s.version(None, false).unwrap();
+        let lost = s.record(empty, "/a", &[item]).unwrap();
         s.settle(lost, &[]).unwrap();
-        s.undone(id, &[r]).unwrap();
-        let h = s.history("/a").unwrap();
-        assert_eq!((h.len(), h[0].undone, h[0].items[0].before), (1, true, State::Inherit));
+        s.close(empty).unwrap();
+        assert_eq!(s.versions().unwrap().iter().map(|x| x.id).collect::<Vec<_>>(), [v]);
+        assert_eq!(s.place().unwrap().here, v);
+    }
+
+    #[test]
+    fn an_older_database_keeps_its_history_and_where_the_person_was() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(STEPS[0]).unwrap();
+        db.execute_batch(STEPS[1]).unwrap();
+        db.execute_batch(
+            "INSERT INTO setups (id, path) VALUES (1, '/a'); INSERT INTO resources (id, control, key) VALUES (1, 'skill', 'x');
+             INSERT INTO changes (id, setup_id, applied_at) VALUES (1, 1, 10), (2, 1, 20), (3, 1, 30);
+             INSERT INTO change_items (change_id, resource_id, before, after, undone_at) VALUES (1, 1, 'inherit', 'off', NULL), (2, 1, 'off', 'name', 25), (3, 1, 'off', 'on', NULL);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        let s = Store::prepare(db).unwrap();
+        assert_eq!(s.versions().unwrap().len(), 3);
+        assert_eq!((s.place().unwrap().here, s.path(3).unwrap()), (3, BTreeSet::from([1, 3])));
+    }
+
+    #[test]
+    fn an_older_database_with_a_change_cut_short_still_opens_and_goes_on() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(STEPS[0]).unwrap();
+        db.execute_batch(STEPS[1]).unwrap();
+        db.execute_batch(
+            "INSERT INTO setups (id, path) VALUES (1, '/a'); INSERT INTO resources (id, control, key) VALUES (1, 'skill', 'x');
+             INSERT INTO changes (id, setup_id, applied_at, settled) VALUES (1, 1, 10, 1), (2, 1, 20, 0);
+             INSERT INTO change_items (change_id, resource_id, before, after) VALUES (1, 1, 'inherit', 'off'), (2, 1, 'off', 'name');
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        let mut s = Store::prepare(db).unwrap();
+        assert_eq!((s.open_versions().unwrap(), s.place().unwrap().here), (vec![2], 1));
+        let id = s.changes(2).unwrap()[0].id;
+        s.settle(id, &[]).unwrap();
+        s.close(2).unwrap();
+        assert_eq!((s.versions().unwrap().len(), s.place().unwrap().here), (1, 1));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, hookLevels, idle, isOn, k, labels, layersOf, live, noSwitch, pick, refName, sourcesOf, stateOf, totals, useText } from './model'
+import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, fromBox, hookLevels, idle, inProject, isOn, k, labels, layersOf, lineEnd, lines, live, noSwitch, pick, refName, reset, sourcesOf, stateOf, toBox, totals, useText } from './model'
 
 const sw = (o: Partial<Switch> = {}): Switch => ({ control: 'skill', key: 'x', own: 'inherit', inherited: 'on', shared: false, choices: ['inherit', 'on', 'name', 'manual', 'off'], ...o })
 const item = (o: Partial<Item>): Item => {
@@ -100,4 +100,26 @@ test('sizes read well at every scale', () => {
 test('projects with the same name get their parent folder', () => {
   const l = labels([project([], { id: '1' }), project([], { id: '2', path: '~/b/app' })])
   expect([...l.values()]).toEqual(['app (a)', 'app (b)'])
+})
+
+test('a text keeps its line ends, and a mix is recognised', () => {
+  const windows = 'a\r\nb\r\n'
+  expect(fromBox(toBox(windows), lineEnd(windows))).toBe(windows)
+  expect(['a\nb', windows, 'a\r\nb\nc', 'a\rb'].map(lineEnd)).toEqual(['\n', '\r\n', 'mixed', 'mixed'])
+})
+
+test('a reset clears what a setup sets itself and drops its waiting choices, nowhere else', () => {
+  const own = { p: [{ control: 'skill' as const, key: 'x', state: 'off' as const }] }
+  expect(reset({ p: { 'skill:y': 'off' }, q: { 'skill:y': 'off' } }, own, ['p'])).toEqual({ p: { 'skill:x': 'inherit' }, q: { 'skill:y': 'off' } })
+})
+
+test('a switch keeps what another project sets for it, even when that project did not load it', () => {
+  const set = { p: [{ control: 'skill' as const, key: 'x', state: 'off' as const }] }
+  expect(inProject(project([], { id: 'p' }), sw({ own: 'name' }), set).own).toBe('off')
+  expect(inProject(project([], { id: 'q' }), sw({ own: 'name' }), set).own).toBe('inherit')
+})
+
+test('a comparison shows only the lines that differ', () => {
+  expect(lines('a\nb\nc\nd\ne', 'a\nb\nX\nd\ne').map((l) => `${l.kind}:${l.text}`)).toEqual(['cut:1 line the same', 'same:b', 'gone:c', 'new:X', 'same:d', 'cut:1 line the same'])
+  expect(lines('a', 'a\na').filter((l) => l.kind === 'new')).toHaveLength(1)
 })

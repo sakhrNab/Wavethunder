@@ -52,13 +52,13 @@
 
 .thing { grid-template-rows: minmax(54px, auto) auto; border-top: 1px solid var(--line); }
 .thing-text { grid-column: 1; grid-row: 1; min-width: 0; display: grid; padding: 9px 0 12px; }
-.thing-text b { font-weight: 640; overflow-wrap: anywhere; }
+.thing-text b, .thing-text button { font: inherit; font-weight: 640; color: inherit; text-align: left; overflow-wrap: anywhere; }
+.thing-text button { justify-self: start; background: none; border: 0; padding: 0; cursor: pointer; }
+.thing-text button:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
 .thing-text small { font-size: 13px; line-height: 1.35; color: var(--soft); overflow-wrap: anywhere; }
 .thing-size { grid-column: 2; grid-row: 1; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
 .thing-size small { display: block; font-size: 12px; font-weight: 400; line-height: 1.2; color: var(--soft); }
-.thing-size s, .thing.off .thing-text b { color: var(--muted); }
-.thing-bar { grid-column: 1 / 3; grid-row: 1; align-self: end; height: 4px; margin-bottom: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
-.thing-bar i { display: block; height: 100%; border-radius: 3px; background: var(--c); transition: width .35s cubic-bezier(.2, .8, .2, 1); }
+.thing-size s, .thing.off .thing-text :is(b, button) { color: var(--muted); }
 .thing > .lane-global, .thing > .lane-here, .thing > .wire { grid-row: 1; }
 .thing-open { grid-column: 7; grid-row: 1; }
 .thing-open .wt-button { background: none; box-shadow: none; }
@@ -71,7 +71,6 @@
 .thing-more p { flex: 1; min-width: 220px; font-size: 14px; color: var(--soft); }
 .thing.waiting-here .thing-text { background: linear-gradient(90deg, rgb(240 220 82 / .15), transparent 80%); box-shadow: inset 3px 0 0 var(--accent); padding-left: 14px; }
 .thing.idle .thing-text small { color: var(--idle); }
-.thing.idle .thing-bar i { background: repeating-linear-gradient(90deg, var(--idle) 0 7px, var(--idle-dark) 7px 10px); }
 .thing.master { border-top: 0; }
 .thing.master .thing-text { grid-column: 1 / 3; padding: 14px 0 16px; }
 .thing.master .thing-text b { font-size: 17px; }
@@ -99,12 +98,11 @@
 .ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--soft); padding-top: 6px; }
 .note { margin-top: 14px; font-size: 14px; color: var(--soft); }
 
-.changes, .changes ul { list-style: none; margin: 0; padding: 0; }
-.changes > li { padding: 14px 0; border-bottom: 1px solid var(--line); }
-.changes header { display: flex; align-items: center; gap: 14px; min-height: 40px; }
-.changes header b { font-size: 17px; }
-.changes header span { flex: 1; color: var(--soft); }
-.changes li li { display: flex; justify-content: space-between; gap: 18px; padding: 3px 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
-.changes li li span:last-child { flex: none; }
-.changes li li b { color: var(--text); }
-.changes .undone { opacity: .62; }
+.thing.opened .thing-text { background: linear-gradient(90deg, var(--selected), transparent); box-shadow: inset 3px 0 0 var(--text); padding-left: 14px; }
+/* Beside the side panel the list keeps name, size and the switch for this project. */
+@media (min-width: 1240px) {
+  .with-sheet .wires { --cols: minmax(0, 1fr) 84px 14px 0 0 138px 40px; }
+  .with-sheet :is(.lanes, .thing) > .lane-global, .with-sheet .wires .wire, .with-sheet .part::before, .with-sheet .wire-key, .with-sheet .key { display: none; }
+  .with-sheet .thing-why, .with-sheet .thing-why:not(:empty) { padding: 0 8px; background: #071318; }
+  .with-sheet .deep-sum { display: none; }
+}

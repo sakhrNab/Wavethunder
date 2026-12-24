@@ -6,7 +6,7 @@ Connectors, MCP servers, skills, subagents, `CLAUDE.md`, rules, memory and hooks
 is, whether it is global or belongs to this project, and whether any use of it was found.
 
 **Status: early.** Every switch belongs to one project or to the global setup. Choices are saved in the app and change
-Claude Code's settings only when you press Apply, with a safety copy, a history and undo. See [docs/DATA.md](docs/DATA.md).
+Claude Code's settings only when you press Apply, with a safety copy. Every change is a version you can go back to. See [docs/DATA.md](docs/DATA.md).
 
 ## Run it
 
@@ -28,9 +28,10 @@ python3 scripts/smoke.py        # checks the built app against an invented home 
 
 ## Privacy
 
-Everything stays on your computer. The app makes no network requests, shows names and sizes only,
-and never shows the text of your instructions, memory, hooks or conversations. The browser version
-answers this computer only and needs a new key each time it starts.
+Everything stays on your computer and the app makes no network requests. Lists show names and sizes
+only. The text of a skill, instruction, memory or hook is read when you open that item; if you edit it,
+the old and new text are kept in the app's database so you can undo. Conversations are never shown.
+The browser version answers this computer only and needs a new key each time it starts.
 
 ## Free and Team
 
