@@ -9,6 +9,10 @@ One SQLite file on this computer, readable by its owner only:
 `AppData\Roaming\Wavethunder\` (Windows). Copies of every changed file are in `backups/` beside it (the last 40).
 `WAVETHUNDER_DATA` names another folder, for a second copy that must not touch the first.
 
+`logs.json` beside it holds what was read out of the session logs, because reading gigabytes of them again at every start
+is what made the app slow: names of tools and hook scripts, counts and times per log, never a word of a conversation. A
+log is read again only after it changed. The file may be deleted at any time; the next start is then slow once.
+
 | Table | One row is | Points to |
 |---|---|---|
 | `setups` | a project folder, or the global setup (empty path) | |

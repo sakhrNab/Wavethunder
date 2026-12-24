@@ -1,6 +1,6 @@
 //! Turns the startup records of one session into sized, sourced items.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
@@ -27,7 +27,7 @@ pub enum Scope {
     Project,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum When {
     Startup,
@@ -211,23 +211,21 @@ impl Builder {
             "prompt_snapshot" => {
                 self.add(Kind::System, "prompt", "System prompt".into(), Scope::Fixed, When::Startup, text_len(&a["systemPrompt"]), 1);
             }
-            "hook_success" | "hook_additional_context" => self.hook(a),
+            "hook_success" | "hook_additional_context" => self.hook(a["hookEvent"].as_str().unwrap_or("Hook"), a["command"].as_str().and_then(script_name), text_len(&a["content"]), 1),
             _ => {}
         }
     }
 
     /// Hooks add text at startup, on each message, or around each tool call.
-    pub fn hook(&mut self, a: &Value) {
-        let chars = text_len(&a["content"]);
+    /// `chars` were added over `count` times.
+    pub fn hook(&mut self, event: &str, script: Option<String>, chars: usize, count: usize) {
         if chars == 0 {
             return;
         }
-        let event = a["hookEvent"].as_str().unwrap_or("Hook");
         let when = hook_when(event);
         // Only some records say which script produced the text; the rest are grouped by event.
-        let script = a["command"].as_str().and_then(script_name);
         let name = script.unwrap_or_else(|| event_label(event).to_string());
-        self.add(Kind::Hook, &format!("{event}:{name}"), name, Scope::Global, when, chars, 1);
+        self.add(Kind::Hook, &format!("{event}:{name}"), name, Scope::Global, when, chars, count);
     }
 
     /// `used` counts tool calls per server and skill name over the sampled history.

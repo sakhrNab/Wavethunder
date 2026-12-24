@@ -722,7 +722,7 @@ fn swap(path: &Path, data: &Path, file: File, edit: impl Fn(&mut Value) -> Resul
 }
 
 /// Writes a new file readable by its owner only, or with the rights of the file it replaces.
-fn write_private(p: &Path, b: &[u8], like: &Path) -> std::io::Result<()> {
+pub(crate) fn write_private(p: &Path, b: &[u8], like: &Path) -> std::io::Result<()> {
     let mut o = fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
