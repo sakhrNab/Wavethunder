@@ -4,6 +4,8 @@ import type { ScreenProps } from './App'
 import type { Running } from './api'
 import { VersionDiff } from './Changes'
 import { GLOBAL, type Ref, type Version, counts, k, parseRef, plural } from './model'
+import { hasOwn } from './One'
+import { Button } from './ui/controls'
 import './open.css'
 
 const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -21,6 +23,7 @@ const REACH: Record<Ref['control'], [thing: string, when: string]> = {
   memory: ['Memory', 'after /clear or /compact there'],
   server: ['Connectors and servers', 'from their next start'],
   mcpjson: ['Connectors and servers', 'from their next start'],
+  limit: ['Limits', 'most likely at once'],
 }
 /** One short sentence for each kind of thing in these choices. */
 export const reachText = (refs: readonly string[]) => [...new Set(refs.map((r) => REACH[parseRef(r).control].join(' ')))].join('. ')
@@ -41,7 +44,7 @@ const lower = (s: string) => s.slice(0, 1).toLowerCase() + s.slice(1)
 
 const about = (v: Version, project: string) => v.changes.some((c) => c.setup === project || c.setup === GLOBAL)
 
-export function OpenNow({ project, running, versions, setup }: ScreenProps) {
+export function OpenNow({ project, running, versions, setup, own }: ScreenProps) {
   const mine = running.filter((r) => r.project === project.id)
   if (mine.length === 0) return null
   return (
@@ -56,8 +59,9 @@ export function OpenNow({ project, running, versions, setup }: ScreenProps) {
           return (
             <li key={r.id}>
               <i className={`beat${r.busy ? ' busy' : ''}`} aria-hidden="true" />
-              <p><b>{r.name || 'Without a name'}</b><small>{r.busy ? 'Working' : 'Waiting for you'}, open since {when(r.started_at)}{size ? `, started at ${k(size)}` : ''}</small></p>
-              {since.length === 0 ? <small className="open-same">No change made here with Wavethunder since</small> : (
+              <p><b>{r.name || 'Without a name'}</b><small>{r.busy ? 'Working' : 'Waiting for you'}, open since {when(r.started_at)}{size ? `, started at ${k(size)}` : ''}{since.length === 0 && '. No change made here with Wavethunder since'}</small></p>
+              <Button onClick={() => own.go(r.id)}>{hasOwn(own.state, r.id) ? 'Open its own setup' : 'Give it its own setup'}</Button>
+              {since.length > 0 && (
                 <div className="open-since">
                   <p><b>Changed since it opened.</b> {[refs.length > 0 && reachText(refs), texts && 'Texts after /clear or /compact there'].filter(Boolean).join('. ')}.</p>
                   {since.map((v) => <VersionDiff key={v.id} v={v} />)}

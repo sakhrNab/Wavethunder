@@ -1,0 +1,36 @@
+/* One large wall for the conversation, then the smaller limits in pairs under it. */
+.limits { padding: 24px 32px 40px; }
+.limits > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; }
+.limits > header > .wt-segmented { flex: none; margin-top: 4px; }
+.limits > header .lead { margin-top: 6px; max-width: 92ch; }
+.limit > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; margin-bottom: 6px; }
+.limit > header h2 { font-size: 17px; }
+.limit p { font-size: 14px; color: var(--soft); }
+.limits > .limit { margin-top: 22px; }
+.limit-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 12px; }
+.wall + .limit-choice { padding-left: 58px; }
+.limit-choice p { flex: 1; min-width: 300px; }
+.stand { display: flex; align-items: center; gap: 10px; }
+.stand small { font-size: 13px; color: var(--soft); }
+.stand .wt-button { height: 28px; padding: 0 10px; font-size: 13px; } .stand .wt-button.only-icon { width: 28px; padding: 0; }
+
+.limit-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.limit-pair .limit { display: grid; align-content: start; justify-items: start; gap: 10px; }
+.limit-pair .limit > header { width: 100%; margin: 0; }
+.limit-pair > div > .limit + .limit { margin-top: 20px; }
+.limit-pair .wall { --tall: 128px; width: 100%; grid-template-columns: minmax(0, 1fr); } .limit-pair .wall-marks { display: none; }
+.limits .wt-segmented { flex-wrap: wrap; }
+
+/* One colour, brighter for the heavier model. */
+.models { width: 100%; margin: 0; --haiku: #35606f; --sonnet: #5b8c9c; --opus: #93bac4; --fable: #e4f0ef; }
+.models > div { display: flex; gap: 2px; height: 22px; }
+.models > div i { min-width: 3px; background: var(--of); } .models > div i:first-child { border-radius: 5px 0 0 5px; } .models > div i:last-child { border-radius: 0 5px 5px 0; }
+.models .haiku { --of: var(--haiku); } .models .sonnet { --of: var(--sonnet); } .models .opus { --of: var(--opus); } .models .fable { --of: var(--fable); }
+.models figcaption { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 8px; font-size: 14px; color: var(--soft); }
+.models figcaption span { display: inline-flex; align-items: center; gap: 7px; }
+.models figcaption span i { width: 10px; height: 10px; border-radius: 3px; background: var(--of); }
+.models figcaption b { color: var(--text); font-weight: 660; font-variant-numeric: tabular-nums; }
+.limit-force { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; width: 100%; }
+.limit-saved { margin-top: 8px; padding-left: 58px; }
+.limits-foot { margin-top: 24px; font-size: 14px; color: var(--soft); }
+@media (max-width: 1279px) { .limits { padding-inline: 22px; } .limit-pair { gap: 0 32px; } .limits > header { gap: 20px; } }

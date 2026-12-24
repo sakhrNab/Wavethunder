@@ -5,8 +5,10 @@ import { useState } from 'react'
 import { Against } from './Against'
 import type { ScreenProps } from './App'
 import { type Session, k, plural } from './model'
+import { OwnSetups, hasOwn } from './One'
 import { OpenNow } from './Open'
 import { OUT, middle, scaleFor } from './story'
+import { Button } from './ui/controls'
 import { Reading } from './ui/reading'
 import './setup.css'
 
@@ -36,6 +38,7 @@ export function Sessions(props: ScreenProps) {
         <h1>{far(known[0]!) ? `A session here usually starts at ${k(usual)}` : Math.abs(above) < 1000 ? `The last start was ${k(known[0]!.start_tokens)}${k(known[0]!.start_tokens) === k(usual) ? ', the usual size' : `, close to the usual ${k(usual)}`}` : `The last start was ${k(known[0]!.start_tokens)}, ${k(Math.abs(above))} ${above > 0 ? 'above' : 'below'} the usual`}</h1>
         <p className="lead">Measured from Claude's first answer in each of the last {plural(known.length, 'session')}.{known.some(far) && ' A cut bar is a resumed session: it brings its old conversation along.'}{missing > 0 && ` ${plural(missing, 'session')} never got an answer and ${missing === 1 ? 'is' : 'are'} left out.`}</p>
       </header>
+      <OwnSetups one={props.own.state} running={props.running} go={props.own.go} />
       <OpenNow {...props} />
       <figure className="starts" style={{ height: PLOT + 60 }}>
         <div className="starts-scale" aria-hidden="true">{steps.map((v) => <span key={v} style={{ top: PLOT - (v / top) * PLOT }}>{k(v)}</span>)}</div>
@@ -62,13 +65,13 @@ export function Sessions(props: ScreenProps) {
             return (
               <li key={s.id} id={`session-${s.id}`} className={open ? 'picked' : ''}>
                 <button type="button" className="session-row" aria-expanded={open} onClick={() => setAt(s.id)}>
-                  <b>{when(s.file_modified)}</b>
+                  <b>{when(s.file_modified)}{hasOwn(props.own.state, s.id) && <i className="own-tag">Own setup</i>}</b>
                   <b>{k(s.start_tokens)}</b>
                   <span>{far(s) ? 'Resumed, most likely' : Math.abs(d) < 500 ? 'Same' : `${k(Math.abs(d))} ${d < 0 ? 'less' : 'more'}`}</span>
                   <span>{s.claude_version ?? 'Unknown'}</span>
                   <span>{(s.file_bytes / 1e6).toFixed(1)} MB</span>
                 </button>
-                {open && <div className="session-more"><Against s={s} props={props} /></div>}
+                {open && <div className="session-more"><Button icon="limit" onClick={() => props.own.go(s.id)}>{hasOwn(props.own.state, s.id) ? 'Open its own setup' : 'Give this session its own setup'}</Button><Against s={s} props={props} /></div>}
               </li>
             )
           })}

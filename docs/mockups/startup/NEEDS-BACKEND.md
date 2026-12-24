@@ -5,7 +5,9 @@
 - **Watching for changes** is not built; "Scan again" re-reads everything.
 - **Desktop app** is not built; this is the local web version.
 - **Hook names** are missing where the session record does not say which script ran. Those hooks are grouped by event.
-- **Helper sessions** are not read, so use by helpers is not counted.
+- **Helper sessions** are read for the page Limits only. What they used is still not counted as use.
+- **One session's own setup** works for sessions started in a terminal. The Claude app has no way to start one with it.
+- **Limits for subagents and outputs** are written as Claude Code's docs say; that it holds to them was not tried.
 - **Something switched on that the last session did not have** is not in the start total until the next session.
 - **Hooks written inside a skill or subagent** are not listed.
 

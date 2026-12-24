@@ -7,6 +7,7 @@ history, and measurements that are slow to repeat.
 One SQLite file on this computer, readable by its owner only:
 `~/Library/Application Support/Wavethunder/wavethunder.db` (Mac), `~/.local/share/wavethunder/` (Linux),
 `AppData\Roaming\Wavethunder\` (Windows). Copies of every changed file are in `backups/` beside it (the last 40).
+`WAVETHUNDER_DATA` names another folder, for a second copy that must not touch the first.
 
 | Table | One row is | Points to |
 |---|---|---|
@@ -22,6 +23,8 @@ One SQLite file on this computer, readable by its owner only:
 | `sessions` | the measured start of one session | setup |
 | `things` | anything a session was seen to load | |
 | `session_things` | this session loaded this thing: what the Timeline draws | session, thing |
+| `own_sessions` | a session with a setup of its own, new or held before | setup |
+| `own_picks` | one switch or limit in which that session differs from its project | own session, resource |
 
 A choice belongs to exactly one setup, so a project's choices cannot reach another project. Each name and folder is stored
 once. Version steps are in `crates/core/src/store.rs`; a shipped step is never edited, the next one is added.
@@ -44,6 +47,40 @@ force is the version you are at with all it was made on.
 
 A reset is not an undo. It clears what a setup sets itself, as choices that wait for Apply. In the global setup plugins
 are left out, because a plugin without a setting there is off.
+
+## One session only
+
+A session can differ from its project. Nothing of Claude Code's is written for that: the choices go at once into
+`sessions/<session id>.json` in Wavethunder's folder, and the session is started from a terminal with
+`claude --session-id <id> --settings <that file>`, or gone on with by `claude --resume <id> --settings <that file>`.
+The app shows the command to copy. Forgetting the setup removes the file and the rows.
+
+- Tried with Claude Code 2.1.358 for skills, plugins, instructions, memory, hooks, connectors and the point of compacting.
+  Connectors need `deniedMcpServers` here, which has no effect in a project's own settings. A blocked subagent is still
+  named by `/context`; whether its description leaves the start is not known.
+- Claude Code adds this file's lists to the project's. So a session can switch off more, but it cannot bring back a server, a
+  subagent or an instruction file the project blocks. Skills, plugins, memory, hooks and limits can go both ways.
+- It counts only for sessions started with the command, so not for those of the Claude app. An open session has to be
+  closed first, and what it has read stays in its conversation until `/clear` or `/compact`.
+
+## Limits
+
+| Limit | Setting | Without it |
+|---|---|---|
+| When the conversation is compacted | `autoCompactWindow` | 400k for current models |
+| Subagents at once | `env`: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | 64, or 32 with little memory |
+| Model for subagents | `env`: `CLAUDE_CODE_SUBAGENT_MODEL`, with `…_FORCE` also where Claude or the subagent's file names another | Claude decides |
+| Subagents that start subagents | `env`: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` | 3 |
+| Longest command output | `bashOutputMaxChars` | 30k characters |
+| Longest connector answer | `env`: `MAX_MCP_OUTPUT_TOKENS` | 25k tokens |
+
+They are choices like any other: per project or global, saved until Apply, with versions and undo. Claude Code keeps 33k of
+the window free for the summary, so it compacts at the window less 33k; the app shows and takes the point where it
+happens. A size saved for one model with `/autocompact` comes before the limit in the same file, and is named.
+
+Seen to work: the window, and that `env` reaches a session. The others are taken from Claude Code's docs and were not tried,
+because that needs paid answers. What past sessions did (how full, how often compacted, how many subagents at once and
+on which model) is read from their records and not stored.
 
 ## Texts
 

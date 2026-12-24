@@ -18,6 +18,7 @@ the grey one cannot.
 | Each kind | What does this kind cost here, and which of it is worth it? | The answer as headline under its own branch of the bolt, a bar of weight for every item, the picked one open beside it |
 | Sessions | Does the start grow? | Start size of each session, on a scale the normal ones share |
 | All projects | Where do projects differ, and where is the weight? | A board of lights, brighter is heavier, dark is off |
+| Limits | When is it too much, and who decides that? | Every past session as a bar, and one line to drag to where it should be compacted |
 | Timeline | What changed, when, and how do I turn it back? | One line from now into the past, as thick as the start was large. Every stop is a day with its plus and minus lines open |
 
 References for the shapes: photographs of forked lightning with the arithmetic of a flow diagram (Overview), a
@@ -55,6 +56,12 @@ mail program (kinds), city lights at night (board), a river seen from above with
     the calm colour, and no button offers to switch it off as unused. What had loaded before is "back", not "new".
 15. An open row keeps its red or green. The first session known is a list, not a change. An edit that was undone and put
     back on one day is told once.
+16. **One session is a place, not a page.** The side says for whom the switches count: every session or one. In one session
+    the same pages show the same things, the bar below has a yellow edge and says so, and nothing there waits for Apply.
+    It is told against the project in red and green, with the command that starts it. What the project blocks and a session
+    cannot bring back has no switch, and says why.
+17. **A limit is set against what really happened.** Each one stands beside what past sessions did, and says in words whose
+    it is: Claude Code's own, from every project, or set here. A number is only offered where Claude Code takes it.
 
 | Where a change appears | Its lines | Its way back |
 |---|---|---|

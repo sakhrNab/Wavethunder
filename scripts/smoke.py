@@ -138,7 +138,7 @@ def main():
         app.call('/api/goto', {'version': v[0]['id']})
         step('and forward again, without what was undone when that version was made', note.read_text() == 'Short.' and read('code/alpha/.claude/settings.local.json') == {})
         lim = lambda i='': {x['key']: x for x in app.call('/api/limits?' + i)['limits']}
-        step('reads the limits and what sessions did', lim(a)['autoCompactWindow']['own'] == 'inherit' and [x['peak'] for x in app.call('/api/limits?' + a)['past']['sessions']] and len(app.call('/api/limits?')['past']['sessions']) == 6)
+        step('reads the limits and what sessions did', lim(a)['autoCompactWindow']['own'] == 'inherit' and app.call('/api/limits?' + a)['saved'] == [] and [x['peak'] for x in app.call('/api/limits?' + a)['past']['sessions']] and len(app.call('/api/limits?')['past']['sessions']) == 6)
         app.call('/api/draft', {'setup': '', 'picks': [{'control': 'limit', 'key': 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', 'state': '=3'}]})
         app.call('/api/apply', {'setups': ['']})
         step('a global limit reaches the project and spares the other variables', lim(a)['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']['inherited'] == '=3' and read('.claude/settings.json')['env'] == {'TOKEN': 'keep', 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS': '3'})

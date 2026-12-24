@@ -4,8 +4,10 @@ export type Scope = 'fixed' | 'global' | 'project' | 'rest'
 export type When = 'startup' | 'message' | 'tool'
 
 /** What a switch can be set to. `inherit` means: no entry of its own, follow the global setup. */
-export type State = 'inherit' | 'on' | 'name' | 'manual' | 'off'
-export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent'
+export type Named = 'inherit' | 'on' | 'name' | 'manual' | 'off' | 'other'
+/** A limit is set to a value instead: `=150000` or `=haiku`. `other` is one written by hand that is no known value. */
+export type State = Named | `=${string}`
+export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent' | 'limit'
 export interface Ref { control: Control; key: string }
 export interface Switch extends Ref { own: State; inherited: State; shared: boolean; choices: State[] }
 export const refId = (r: Ref) => `${r.control}:${r.key}`
@@ -14,13 +16,17 @@ export const refId = (r: Ref) => `${r.control}:${r.key}`
 export type Drafts = Readonly<Record<string, Readonly<Record<string, State>>>>
 export const GLOBAL = ''
 
-const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent']
+/** What is blocked above stays blocked: these lists only add up. */
+export const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent']
+
+/** What Claude Code does where nobody set anything. */
+export const unset = (c: Control): State => (c === 'plugin' ? 'off' : c === 'limit' ? 'inherit' : 'on')
 
 /** What applies in a setup when it says nothing itself, counting a waiting global choice. */
 export function above(s: Switch, setup: string, drafts: Drafts): State {
   const g = setup === GLOBAL || s.shared ? undefined : drafts[GLOBAL]?.[refId(s)]
   if (g === undefined) return s.inherited
-  return g === 'inherit' ? (s.control === 'plugin' ? 'off' : 'on') : g
+  return g === 'inherit' ? unset(s.control) : g
 }
 export const ownState = (s: Switch, setup: string, drafts: Drafts): State => drafts[setup]?.[refId(s)] ?? s.own
 
@@ -395,7 +401,7 @@ export function totals(p: Project, d: Drafts): Totals {
     saved += s.tokens - n
   }
   const seen = new Set(p.items.flatMap((i) => (i.switch ? [refId(i.switch)] : [])))
-  const unknown = Object.entries(d[p.id] ?? {}).filter(([id, s]) => loads(s) && !seen.has(id)).length
+  const unknown = Object.entries(d[p.id] ?? {}).filter(([id, s]) => loads(s) && !seen.has(id) && !id.startsWith('limit:')).length
   return { now: p.start_tokens, after: p.start_tokens - saved, saved, byScope, unknown }
 }
 
@@ -468,18 +474,44 @@ export interface Setup {
   sessions: Session[]
 }
 
+/** Claude Code keeps this much of the conversation's room free for its summary, whatever the room is. Measured on
+ *  2.1.358 with two sizes, and the sessions here that ran full stop at the same distance. */
+export const SPARE = 33_000
+interface Named1 { name: string; /** How a value reads. */ say: (n: number) => string }
+/** The limits of Claude Code this app sets, in words. */
+export const LIMITS: Readonly<Record<string, Named1>> = {
+  autoCompactWindow: { name: 'Compact at', say: (n) => `${k(n - SPARE)} tokens` },
+  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: { name: 'Subagents at once', say: (n) => String(n) },
+  CLAUDE_CODE_SUBAGENT_MODEL: { name: 'Model for subagents', say: String },
+  CLAUDE_CODE_SUBAGENT_MODEL_FORCE: { name: 'That model for every subagent', say: String },
+  CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: { name: 'Layers of subagents', say: (n) => String(n) },
+  bashOutputMaxChars: { name: 'Longest command output', say: (n) => `${k(n)} characters` },
+  MAX_MCP_OUTPUT_TOKENS: { name: 'Longest connector answer', say: (n) => `${k(n)} tokens` },
+}
+/** The number behind a limit's state, if it is one. */
+export const amount = (s: State): number | null => (/^=\d+$/.test(s) ? Number(s.slice(1)) : null)
+const DECIDES = 'Claude Code decides'
+
 /** A name a person recognises for one switch. */
 export function refName(r: Ref): string {
   if (r.control === 'memory') return 'Project memory'
   if (r.control === 'hooks') return 'All hooks'
   if (r.control === 'plugin') return `${r.key.split('@')[0]} plugin`
+  if (r.control === 'limit') return LIMITS[r.key]?.name ?? r.key
   if (r.control === 'instructions') return r.key.split('/').slice(-2).join('/')
   return r.key.replace(/^claude\.ai /, '')
 }
-export const STATE_LABEL: Record<State, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off' }
+const STATE_LABEL: Record<Named, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off', other: 'Set by hand' }
+/** A state in words. A limit without one is left to Claude Code. */
+export function sayState(r: Ref, s: State): string {
+  if (r.control === 'limit' && s === 'inherit') return DECIDES
+  if (!s.startsWith('=')) return STATE_LABEL[s as Named]
+  const n = amount(s)
+  return n === null ? s.slice(1, 2).toUpperCase() + s.slice(2) : (LIMITS[r.key]?.say(n) ?? String(n))
+}
 
 /** The same, said for a place: a project without a setting follows global. */
-export const stateWord = (setup: string | null, s: State) => (s === 'inherit' ? (setup === GLOBAL ? 'Not set' : 'Follows global') : STATE_LABEL[s])
+export const stateWord = (setup: string | null, r: Ref, s: State) => (s !== 'inherit' ? sayState(r, s) : setup !== GLOBAL ? 'Follows global' : r.control === 'limit' ? DECIDES : 'Not set')
 
 const KNOWN_FILE = /^(CLAUDE|AGENTS|MEMORY)(\.local)?\.md$/
 /** A file is known by its words, not by its ending: `feedback_ask_first` is "Ask first". */
@@ -512,6 +544,8 @@ export function labels(ps: readonly Project[]): Map<string, string> {
 /** What a line about a setting has to know: what is set where, and what a thing weighs. */
 export interface Ground {
   set: SetMap
+  /** The lines speak of one session, which follows its project and not the global setup. */
+  one?: boolean
   /** The most a switch weighs in any project, or what it weighed in the last session of this one. */
   size: (ref: string, project?: string) => number
   /** In how many sessions of a project a thing was loaded. */

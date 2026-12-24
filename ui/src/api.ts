@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { Limits } from './limit'
 import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
+import type { Own } from './alone'
 
 /** The key arrives after '#', with an optional page behind it: `#key/setup`. */
 const [fromUrl = '', page = ''] = location.hash.slice(1).split('/')
@@ -39,18 +41,19 @@ export const compare = (change: number) => call<{ path: string; before: string; 
 
 export type Load<T> = { data: T | null; error: string; busy: boolean; retry: () => void }
 
+const same = <T,>(x: T) => x
 /** Keeps the last answer on screen while a new one is on its way. `null` path means nothing to load. */
-function useLoad<T>(path: string, version: number | string): Load<T> {
+function useLoad<T>(path: string, version: number | string, shape: (x: T) => T = same): Load<T> {
   const [tries, setTries] = useState(0)
   const turn = `${version}.${tries}`
   const [got, setGot] = useState<{ path: string; turn: string; data: T | null; error: string }>({ path: '', turn: '', data: null, error: '' })
   useEffect(() => {
     const stop = new AbortController()
     call<T>(path, undefined, stop.signal)
-      .then((data) => setGot({ path, turn, data, error: '' }))
+      .then((data) => setGot({ path, turn, data: shape(data), error: '' }))
       .catch((e: unknown) => { if (!stop.signal.aborted) setGot((g) => ({ path, turn, data: g.path === path ? g.data : null, error: (e as Error).message })) })
     return () => stop.abort()
-  }, [path, turn])
+  }, [path, turn, shape])
   const retry = useCallback(() => setTries((t) => t + 1), [])
   return { data: got.path === path ? got.data : null, error: got.error, busy: got.path !== path || got.turn !== turn, retry }
 }
@@ -62,6 +65,15 @@ export function useReport(): [Load<Report>, () => void] {
 /** `version` changes when files may have changed, so the setup is read again. */
 export const useSetup = (id: string, version: number) => useLoad<Setup>(`/api/setup?${id}`, version)
 export const useTimeline = (version: number) => useLoad<TimelineData>('/api/timeline', version)
+
+/** The limits of one setup ('' is global), and how far its past sessions went. */
+export const useLimits = (id: string, version: number) => useLoad<Limits>(`/api/limits?${id}`, version, addChoices)
+/** A limit takes a value, so it has no list of states. */
+const addChoices = (x: Limits): Limits => ({ ...x, limits: x.limits.map((l) => ({ ...l, choices: ['inherit'] })) })
+/** Sessions with a setup of their own. */
+export const useOwn = (version: string) => useLoad<Own[]>('/api/own', version)
+export const chooseOwn = (setup: string, session: string, picks: { control: string; key: string; state: State | null }[]) => call<Own[]>('/api/own', { setup, session, picks })
+export const forgetOwn = (session: string) => call<Own[]>('/api/own-forget', { session })
 
 /** One session that is open right now. */
 export interface Running { id: string; project: string | null; name: string; busy: boolean; started_at: number }

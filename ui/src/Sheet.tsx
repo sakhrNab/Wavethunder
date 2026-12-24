@@ -5,7 +5,7 @@ import type { ScreenProps } from './App'
 import { SeenHere, VersionDiff, draftRows, useGround, waitsFor } from './Changes'
 import { readText } from './api'
 import { ago, iconOf, switchesOf } from './kinds'
-import { type Drafts, ENOUGH, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
+import { type Drafts, ENOUGH, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, sayState, stateOf, titleOf, toBox } from './model'
 import { Button, Icon, Name, Search, Segmented, Switch } from './ui/controls'
 import { Diff, TextDiff, countLines } from './ui/diff'
 import './sheet.css'
@@ -158,7 +158,7 @@ interface Props extends ScreenProps {
   save: (setup: string, file: string, was: string, text: string) => Promise<boolean>
   way: (v: Version) => { label: string; go: () => void }
 }
-export function Sheet({ target, version, busy, over, close, save, way, project, projects, names, drafts, setDrafts, set, versions, setup, everywhere }: Props) {
+export function Sheet({ one, target, version, busy, over, close, save, way, project, projects, names, drafts, setDrafts, set, versions, setup, everywhere }: Props) {
   const { data, error } = setup
   const ground = useGround()
   const [part, setPart] = useState<Part | null>(target.tab ?? null)
@@ -192,17 +192,17 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
   const state = s ? stateOf(s, project.id, drafts) : 'on'
   const own = s ? ownState(s, project.id, drafts) : 'inherit'
   const wait = (id: string) => !!s && drafts[id]?.[refId(s)] !== undefined
-  const past = versions.filter((v) => v.changes.some((c) => (e.file && c.files.some((f) => f.path === e.file)) || (s && c.items.some((i) => refId(i) === refId(s)))))
+  const past = one ? [] : versions.filter((v) => v.changes.some((c) => (e.file && c.files.some((f) => f.path === e.file)) || (s && c.items.some((i) => refId(i) === refId(s)))))
   const four = s?.control === 'skill'
   const global = !belongs || !!together
   /** Its own server can stand in other projects too. Then those are shown, and only those. */
-  const others = global ? projects : (e.kind === 'mcp' || e.kind === 'connector') && s ? projects.filter((p) => p.items.some((i) => i.switch && refId(i.switch) === refId(s))) : []
+  const others = one ? [] : global ? projects : (e.kind === 'mcp' || e.kind === 'connector') && s ? projects.filter((p) => p.items.some((i) => i.switch && refId(i.switch) === refId(s))) : []
   const ref = s ? refId(s) : ''
   const waits = waitsFor(drafts, [project.id, GLOBAL], ref)
   const parts: { value: Part; label: string; count?: number }[] = [
     ...(e.file ? [{ value: 'text' as const, label: 'Text' }] : []),
     ...(s && others.length > 1 ? [{ value: 'projects' as const, label: global ? 'In every project' : 'In other projects too' }] : []),
-    { value: 'versions', label: 'Changes', count: past.length + waits.length },
+    { value: 'versions', label: one ? 'What differs' : 'Changes', count: past.length + waits.length },
   ]
   // Not the page with "Off in all" for hooks: that would also stop the ones that protect.
   const at = parts.find((x) => x.value === part)?.value ?? (e.kind === 'hook' ? 'versions' : parts[0]!.value)
@@ -216,8 +216,9 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
         {e.last_used && <div><dt>Last used</dt><dd>{ago(e.last_used).replace(/^./, (c) => c.toUpperCase())}</dd></div>}
       </dl>
       {s ? (
-        <div className={global ? 'reach' : 'reach one'}>
-          {global && (
+        <div className={global || one ? 'reach' : 'reach one'}>
+          {one && <div><b>{here}</b><span className="soft">{sayState(s, s.inherited)}</span><small>Every other session</small></div>}
+          {global && !one && (
             <div>
               <b>Global</b>
               {g && g.choices.length > 0
@@ -227,10 +228,10 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
             </div>
           )}
           <div>
-            <b>{here}</b>
-            {four ? <span className="soft">{HOW[state as Loads][0]}</span> : <Switch on={loads(state)} label={`In ${here}`} onChange={(v) => setDrafts(flipOne(drafts, project.id, s, v))} />}
-            <small className={wait(project.id) ? 'yours' : ''}>{wait(project.id) ? 'Waiting for Apply' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : 'Follows global') : 'Set here'}</small>
-            {own !== 'inherit' && <Button variant="bare" icon="undo" label="Reset to default here" onClick={() => setDrafts(pick(drafts, project.id, s, 'inherit'))} />}
+            <b>{one ? 'This session' : here}</b>
+            {s.choices.length === 0 && !loads(state) ? <span className="soft"><Icon name="lock" size={14} /> Off</span> : four ? <span className="soft">{HOW[state as Loads][0]}</span> : <Switch on={loads(state)} label={`In ${here}`} onChange={(v) => setDrafts(flipOne(drafts, project.id, s, v))} />}
+            <small className={wait(project.id) ? 'yours' : ''}>{one ? (s.choices.length === 0 && !loads(state) ? 'One session cannot bring back what the project blocks' : own === 'inherit' ? 'Like the project' : 'Only in this session') : wait(project.id) ? 'Waiting for Apply' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : 'Follows global') : 'Set here'}</small>
+            {own !== 'inherit' && <Button variant="bare" icon="undo" label={one ? 'Like the project again' : 'Reset to default here'} onClick={() => setDrafts(pick(drafts, project.id, s, 'inherit'))} />}
           </div>
         </div>
       ) : <p className="soft no-switch"><Icon name="lock" size={14} />{e.why}</p>}
@@ -243,19 +244,19 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
       )}
       <nav className="parts" aria-label="Parts">{parts.map((x) => <button key={x.value} type="button" aria-pressed={at === x.value} onClick={() => setPart(x.value)}>{x.label}{x.count ? <span>{x.count}</span> : null}</button>)}</nav>
       <section className={`part-body ${at === 'text' ? 'fill' : 'scroll'}`}>
-        {at === 'text' && e.file && <Text key={e.file} setup={project.id} e={e} busy={busy} version={version} reach={shared ? ', for every project below that folder' : belongs ? '' : ', for every project that uses it'} save={(file, was, text) => save(project.id, file, was, text)} />}
+        {at === 'text' && e.file && <Text key={e.file} setup={project.id} e={e} busy={busy} version={version} reach={one ? ', for every session and not only this one' : shared ? ', for every project below that folder' : belongs ? '' : ', for every project that uses it'} save={(file, was, text) => save(project.id, file, was, text)} />}
         {at === 'projects' && s && <Others s={s} projects={others} names={names} drafts={drafts} setDrafts={setDrafts} set={set} />}
         {at === 'versions' && (
           <>
             {waits.map((p) => (
               <section key={p} className="past waits">
-                <header><span><b>Waiting for Apply</b><small>{p === GLOBAL ? 'Global setup' : here}</small></span></header>
-                <Diff label="Waiting for Apply" rows={draftRows(p, { [ref]: drafts[p]![ref]! }, ground, () => setDrafts(forgetOne(drafts, p, ref)), true)} />
+                <header><span><b>{one ? 'Only in this session' : 'Waiting for Apply'}</b><small>{one ? one.name : p === GLOBAL ? 'Global setup' : here}</small></span></header>
+                <Diff label={one ? 'What differs in this session' : 'Waiting for Apply'} rows={draftRows(p, { [ref]: drafts[p]![ref]! }, ground, () => setDrafts(forgetOne(drafts, p, ref)), true)} />
               </section>
             ))}
             {past.map((v, i) => <Past key={v.id} v={v} all={versions} on={counts(v, versions)} first={i === 0} item={ref || undefined} file={e.file ?? undefined} busy={busy} way={way(v)} />)}
-            {past.length + waits.length === 0 && <p className="soft">You have not changed this yet. Every change will stand here in red and green, with its own Undo and Redo.</p>}
-            <SeenHere e={e} project={project} projects={projects} here={here} version={version} />
+            {past.length + waits.length === 0 && <p className="soft">{one ? 'This session loads it like the project.' : 'You have not changed this yet. Every change will stand here in red and green, with its own Undo and Redo.'}</p>}
+            {!one && <SeenHere e={e} project={project} projects={projects} here={here} version={version} />}
           </>
         )}
       </section>

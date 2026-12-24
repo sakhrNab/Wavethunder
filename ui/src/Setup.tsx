@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
 import { type News, useGround, useNews } from './Changes'
 import { type Kind, ago, entriesOf, sizeOf, stateIn as stateOfEntry, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, STATE_LABEL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, stateOf, titleOf, ENOUGH, noUse } from './model'
+import { type Drafts, type Entry, GLOBAL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, sayState, stateOf, titleOf, ENOUGH, noUse } from './model'
 import { Sessions } from './Sessions'
 import { Button, Icon, Locked, Name, Search, Segmented, Switch, useWide } from './ui/controls'
 import { Swap } from './ui/diff'
@@ -31,7 +31,7 @@ const noteOf = (e: Entry): string => {
   return t.replace(/^(From your|Built into)/, (w) => w.toLowerCase())
 }
 
-interface Shared { setup: string; project: string; drafts: Drafts; set: (d: Drafts) => void; global: Map<string, Sw>; /** Some of these can be switched globally. */ both: boolean }
+interface Shared { setup: string; project: string; drafts: Drafts; set: (d: Drafts) => void; global: Map<string, Sw>; /** Some of these can be switched globally. */ both: boolean; /** The choices count for one session only. */ one: boolean }
 
 /** Two switches: for every project that follows global, and for this one. */
 function Wire({ s, name, belongs, setup, project, drafts, set, global, both }: { s: Sw; name: string; belongs: boolean } & Shared) {
@@ -39,7 +39,7 @@ function Wire({ s, name, belongs, setup, project, drafts, set, global, both }: {
   return (
     <>
       {both && <span className="at-global">{g && g.choices.length > 0 && <Switch bare on={loads(stateOf(g, GLOBAL, drafts))} label={`${name} in every project that follows global`} onChange={(v) => set(flipOne(drafts, GLOBAL, g, v))} />}</span>}
-      <span className="at-here"><Switch bare on={loads(stateOf(s, setup, drafts))} label={`${name} in ${project}`} onChange={(v) => set(flipOne(drafts, setup, s, v))} /></span>
+      <span className="at-here">{s.choices.length === 0 && !loads(stateOf(s, setup, drafts)) ? <Locked bare label="Fixed" /> : <Switch bare on={loads(stateOf(s, setup, drafts))} label={`${name} in ${project}`} onChange={(v) => set(flipOne(drafts, setup, s, v))} />}</span>
     </>
   )
 }
@@ -47,9 +47,9 @@ function Wire({ s, name, belongs, setup, project, drafts, set, global, both }: {
 /** Before and after, while a choice for this thing waits. */
 function Waits({ s, setup, drafts, global }: { s: Sw } & Pick<Shared, 'setup' | 'drafts' | 'global'>) {
   const id = refId(s)
-  if (drafts[setup]?.[id] !== undefined) return <Swap was={STATE_LABEL[stateOf(s, setup, {})]} now={STATE_LABEL[stateOf(s, setup, drafts)]} />
+  if (drafts[setup]?.[id] !== undefined) return <Swap was={sayState(s, stateOf(s, setup, {}))} now={sayState(s, stateOf(s, setup, drafts))} />
   const g = global.get(id)
-  return g && drafts[GLOBAL]?.[id] !== undefined ? <><Swap was={STATE_LABEL[stateOf(g, GLOBAL, {})]} now={STATE_LABEL[stateOf(g, GLOBAL, drafts)]} /><small>Global</small></> : null
+  return g && drafts[GLOBAL]?.[id] !== undefined ? <><Swap was={sayState(g, stateOf(g, GLOBAL, {}))} now={sayState(g, stateOf(g, GLOBAL, drafts))} /><small>Global</small></> : null
 }
 const waiting = (s: Sw, setup: string, drafts: Drafts) => drafts[setup]?.[refId(s)] !== undefined || drafts[GLOBAL]?.[refId(s)] !== undefined
 
@@ -79,7 +79,7 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
   const fresh = !waitsHere && !waitsAbove && seen && seen.came === on ? seen : undefined
   const turn = turned || fresh ? (on ? 'new' : 'gone') : ''
   const back = waitsHere ? () => set(forgetOne(drafts, setup, refId(s!))) : waitsAbove ? () => set(forgetOne(drafts, GLOBAL, refId(s!))) : fresh && s ? () => set(flipOne(drafts, setup, s, !on)) : null
-  const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, waits for Apply</small>
+  const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, {shared.one ? 'in this session only' : 'waits for Apply'}</small>
     : fresh ? <small className="told"><b>{!on ? 'Went off' : fresh.again ? 'Back' : 'New'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{on && s && e.used === 0 && !e.last_used && <span className={idle ? 'idle' : ''}>, {noUse(seenIn).toLowerCase()}</span>}</small> : null
   const text = [useOf(e, seenIn), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
   const me = meOf(e)
@@ -90,7 +90,7 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
       <div className="thing-lead">
       <button type="button" className="thing-name" aria-current={here || undefined} onClick={() => open(me)}>
         <b>{turn && <i className="turn-sign" aria-hidden="true">{on ? '+' : '−'}</i>}<Name>{name}</Name></b>
-        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${STATE_LABEL[s.inherited]} in global`} now={`${STATE_LABEL[state]} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
+        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${sayState(s, s.inherited)} in global`} now={`${sayState(s, state)} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
       </button>
       {back && <Button icon="undo" label={`Undo the change to ${name}`} onClick={back}>Undo</Button>}
       </div>
@@ -126,8 +126,10 @@ function groupsOf(kind: Kind, list: Entry[], here: string): Group[] {
 }
 
 const byWeight = (a: Entry, b: Entry) => Number(b.when === 'startup') - Number(a.when === 'startup') || b.tokens - a.tokens || a.name.localeCompare(b.name)
-function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version }: Props) {
-  const news = useNews(project, projects, version)
+function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version, one }: Props) {
+  const lately = useNews(project, projects, version)
+  // What came and went lately is about the project. For one session only what differs in it is red or green.
+  const news = one ? () => undefined : lately
   const ground = useGround()
   const { data } = setup
   const [show, setShow] = useState<Show>('all')
@@ -155,13 +157,13 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const count = (is: (e: Entry) => boolean) => here.filter(is).length
   const filters: { value: Show; label: string; count: number }[] = [
     { value: 'all', label: 'All', count: here.length }, { value: 'off', label: 'Off', count: here.length - on.length },
-    { value: 'own', label: 'Set here', count: count(isOwn) }, ...(count(isIdle) || show === 'idle' ? [{ value: 'idle' as const, label: 'No use found', count: count(isIdle) }] : []),
-    ...(count(isChanged) || show === 'waits' ? [{ value: 'waits' as const, label: 'Changed', count: count(isChanged) }] : []),
+    { value: 'own', label: one ? 'Differs' : 'Set here', count: count(isOwn) }, ...(count(isIdle) || show === 'idle' ? [{ value: 'idle' as const, label: 'No use found', count: count(isIdle) }] : []),
+    ...(!one && (count(isChanged) || show === 'waits') ? [{ value: 'waits' as const, label: 'Changed', count: count(isChanged) }] : []),
   ]
   const global = new Map((everywhere ? switchesOf(everywhere) : []).map((s) => [refId(s), s]))
   const together = kind.id === 'hook' || kind.id === 'memory'
-  const both = together || here.some((e) => e.scope !== 'project' && e.switch && !e.switch.shared && (global.get(refId(e.switch))?.choices.length ?? 0) > 0)
-  const shared: Shared = { setup: id, project: name, drafts, set: setDrafts, global, both }
+  const both = !one && (together || here.some((e) => e.scope !== 'project' && e.switch && !e.switch.shared && (global.get(refId(e.switch))?.choices.length ?? 0) > 0))
+  const shared: Shared = { setup: id, project: name, drafts, set: setDrafts, global, both, one: !!one }
   const groups = groupsOf(kind, shown, name).filter((g) => g.list.length > 0)
   // Beside the list something is always open: what was picked, else the heaviest thing nobody uses, else the heaviest.
   const chosen = target && here.some((e) => e.kind === target.kind) ? target : null
@@ -186,7 +188,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
           {here.length > 0 && <Limb size={size} of={project.start_tokens} icon={kind.icon} />}
           <h1>{headline}</h1>
           <p className="lead">
-            {today !== size && <b className="yours">{k(Math.abs(today - size))} {size < today ? 'less' : 'more'} once you apply. </b>}
+            {today !== size && <b className="yours">{k(Math.abs(today - size))} {size < today ? 'less' : 'more'} {one ? 'in this session' : 'once you apply'}. </b>}
             {kind.id === 'memory' && here.length > loaded && `${here.length - loaded} more are read only when needed. `}{kind.about}
             {missing.size > 0 && ` ${missing.size} of these did not load in the last session here, so the Overview shows less.`}
           </p>
@@ -199,7 +201,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
           )}
         </header>
         <div className={`things scroll${both ? '' : ' single'}`}>
-          {here.length > 0 && <div className="thing heads"><span>Name</span><span className="weight" /><span className="thing-size">Tokens</span>{both && <span className="at-global">Global</span>}<span className="at-here">Here</span></div>}
+          {here.length > 0 && <div className="thing heads"><span>Name</span><span className="weight" /><span className="thing-size">Tokens</span>{both && <span className="at-global">Global</span>}<span className="at-here">{one ? 'Session' : 'Here'}</span></div>}
           <ul>
             {kind.id === 'hook' && <Master s={data.hooks} title="All hooks" text="They only switch together. Off also stops hooks that protect you, hooks from plugins and your status line." {...shared} />}
             {kind.id === 'memory' && <Master s={data.memory} title="All memory" text="One switch for all of it. Off means Claude neither reads nor writes it. The files stay." {...shared} />}

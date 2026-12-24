@@ -37,7 +37,7 @@ pub struct Limit {
     pub env: bool,
     #[serde(flatten)]
     pub kind: Kind,
-    /// What Claude Code does by itself. `None`: it depends on the model.
+    /// What Claude Code does by itself. `None`: there is no such number.
     pub usual: Option<u32>,
 }
 
@@ -45,8 +45,11 @@ const fn number(key: &'static str, env: bool, least: u32, most: u32, usual: Opti
     Limit { key, env, kind: Kind::Number { least, most }, usual }
 }
 
+const WINDOW: &str = "autoCompactWindow";
+
 pub const LIMITS: &[Limit] = &[
-    number("autoCompactWindow", false, 100_000, 1_000_000, None),
+    // Its own choice for current models. An older one with 200k of room goes up to that.
+    number(WINDOW, false, 100_000, 1_000_000, Some(400_000)),
     number("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", true, 1, 64, Some(64)),
     Limit { key: "CLAUDE_CODE_SUBAGENT_MODEL", env: true, kind: Kind::Model, usual: None },
     // On its own the model above is only a default, which Claude or a helper's own file can pass over.
@@ -113,6 +116,15 @@ pub struct Set {
     pub shared: bool,
 }
 
+/// Sizes saved for one model with `/autocompact`. In the file that decides they come before the limit for every model.
+pub fn saved(l: &Layers) -> Vec<(String, u32)> {
+    let of = |v: &Value| -> Vec<(String, u32)> {
+        v["modelSettings"].as_object().into_iter().flatten().filter_map(|(m, x)| Some((m.clone(), u32::try_from(x[WINDOW].as_u64()?).ok()?))).collect()
+    };
+    let files: &[&Value] = if l.global { &[&l.user] } else { &[&l.local, &l.shared, &l.user] };
+    files.iter().find(|v| !v[WINDOW].is_null() || !of(v).is_empty()).map_or_else(Vec::new, |v| of(v))
+}
+
 pub fn set(l: &Layers) -> Vec<Set> {
     LIMITS
         .iter()
@@ -163,6 +175,8 @@ struct Helper {
 
 const SESSIONS: usize = 40;
 const READERS: usize = 4;
+/// Its place in the list, how full it got and how often it was compacted, and its subagents.
+type OneLog = (usize, Arc<(u64, usize)>, Vec<Helper>);
 const END: u64 = 1 << 16;
 
 /// The number behind the first `"key":` of a line. Logs are large, so they are not taken apart for this.
@@ -228,7 +242,7 @@ pub fn past(dirs: &[PathBuf], seen: &Seen) -> Past {
     files.truncate(SESSIONS);
     // Logs can be hundreds of megabytes, so a few are read side by side.
     let next = AtomicUsize::new(0);
-    let mut read: Vec<(usize, Arc<(u64, usize)>, Vec<Helper>)> = thread::scope(|s| {
+    let mut read: Vec<OneLog> = thread::scope(|s| {
         let work = || {
             let mut out = Vec::new();
             while let Some((i, f)) = { let i = next.fetch_add(1, Ordering::Relaxed); files.get(i).map(|f| (i, f)) } {
@@ -268,6 +282,16 @@ pub fn past(dirs: &[PathBuf], seen: &Seen) -> Past {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_size_saved_for_one_model_counts_in_the_file_that_decides() {
+        let own = json!({"modelSettings": {"claude-opus-5-6": {"autoCompactWindow": 1_000_000}, "x": {"effort": "high"}}});
+        let l = |global, local: Value| Layers { global, cwd: "/a".into(), root: "/a".into(), key: "/a".into(), user: own.clone(), shared: Value::Null, local, entry: Value::Null };
+        let opus = vec![("claude-opus-5-6".to_string(), 1_000_000)];
+        assert_eq!(saved(&l(true, Value::Null)), opus);
+        assert_eq!(saved(&l(false, Value::Null)), opus);
+        assert!(saved(&l(false, json!({"autoCompactWindow": 183_000}))).is_empty());
+    }
 
     #[test]
     fn a_limit_is_read_as_claude_code_writes_it() {

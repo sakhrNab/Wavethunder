@@ -8,6 +8,9 @@ is, whether it is global or belongs to this project, and whether any use of it w
 **Status: early.** Every switch belongs to one project or to the global setup. Choices are saved in the app and change
 Claude Code's settings only when you press Apply, with a safety copy. Every change is a version you can go back to. See [docs/DATA.md](docs/DATA.md).
 
+One session can have a setup of its own: you copy a command that starts it that way, and the project stays as it is. And
+limits per project or for all: when a conversation is compacted, how many subagents run at once, on which model.
+
 ## Run it
 
 Needs Rust and Node.js.

@@ -21,6 +21,8 @@ const PATHS = {
   memory: 'M7 4h10v16l-5-3.8L7 20z',
   hook: 'M15 3v11.5a4.5 4.5 0 0 1-9 0V12l3 2.5M12.5 3h5',
   session: 'M5 20v-7M10 20V6M15 20v-9M20 20V9',
+  limit: 'M19 4v16M4 7h11M4 12h8M4 17h11',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   board: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z',
   timeline: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
 } as const

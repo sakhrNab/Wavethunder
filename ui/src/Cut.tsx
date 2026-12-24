@@ -10,7 +10,7 @@ export const unusedIn = (setup: Setup, loaded: (e: Entry) => number, sure: boole
   KINDS.flatMap((x) => entriesOf(x, setup)).filter((e) => e.when === 'startup' && e.tokens > 0 && e.used === 0 && !e.last_used && e.switch && e.switch.choices.length > 0 && loads(stateIn(e, setup, {})) && loaded(e) >= ENOUGH === sure)
     .sort((a, b) => b.tokens - a.tokens)
 
-export function Cut({ list, sure, setup, project, drafts, setDrafts, open }: { list: Entry[]; sure: boolean; setup: Setup } & Pick<ScreenProps, 'project' | 'drafts' | 'setDrafts' | 'open'>) {
+export function Cut({ list, sure, setup, project, drafts, setDrafts, open, one }: { list: Entry[]; sure: boolean; setup: Setup } & Pick<ScreenProps, 'one' | 'project' | 'drafts' | 'setDrafts' | 'open'>) {
   const on = (e: Entry) => loads(stateIn(e, setup, drafts))
   const all = list.reduce((n, e) => n + e.tokens, 0)
   const cut = list.filter((e) => !on(e))
@@ -38,7 +38,7 @@ export function Cut({ list, sure, setup, project, drafts, setDrafts, open }: { l
           </li>
         ))}
       </ul>
-      {cut.length > 0 && <p className="lead">{plural(cut.length, 'thing')} cut, {k(cut.reduce((n, e) => n + e.tokens, 0))} tokens less. Press Apply below to keep it.</p>}
+      {cut.length > 0 && <p className="lead">{plural(cut.length, 'thing')} cut, {k(cut.reduce((n, e) => n + e.tokens, 0))} tokens less{one ? ' in this session' : ''}.{one ? '' : ' Press Apply below to keep it.'}</p>}
     </section>
   )
 }

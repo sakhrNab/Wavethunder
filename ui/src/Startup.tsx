@@ -163,7 +163,7 @@ export function Startup(props: ScreenProps) {
   const off = lever.flipped(list, false)
   let say: ReactNode = <>{k(shown.after - fixed)} of it is yours to change. The other {k(fixed)} is Claude Code itself.{lever.today.saved > 0 && ` You saved ${k(lever.today.saved)} since the last session.`}</>
   const evidence = unused.length > 0 ? ` ${plural(unused.length, 'thing')} in it had no use, though ${ENOUGH} sessions or more loaded ${unused.length === 1 ? 'it' : 'them'}.` : early.length > 0 ? ` ${plural(early.length, 'thing')} had no use yet, but loaded in fewer than ${ENOUGH} sessions, so it is too early to say.` : ''
-  if (waits !== 0) say = <><b className="yours">{k(Math.abs(waits))} {waits < 0 ? 'less' : 'more'}</b> than now, {lever.next ? 'if you switch this' : 'once you apply'}.{shown.unknown > 0 && ` Plus ${plural(shown.unknown, 'thing')} not measured yet.`}</>
+  if (waits !== 0) say = <><b className="yours">{k(Math.abs(waits))} {waits < 0 ? 'less' : 'more'}</b> than {props.one ? 'any other session here' : 'now'}{lever.next ? ', if you switch this' : props.one ? '' : ', once you apply'}.{shown.unknown > 0 && ` Plus ${plural(shown.unknown, 'thing')} not measured yet.`}</>
 
   return (
     <main className="strike scroll">
@@ -198,7 +198,7 @@ export function Startup(props: ScreenProps) {
           </Landing>)}
         </div>}
       </div>
-      {latest && (props.setup.data?.sessions.length ?? 0) > 1 && <section className="after since"><h2>Since the session before</h2><Against s={latest} props={props} most={8} /></section>}
+      {!props.one && latest && (props.setup.data?.sessions.length ?? 0) > 1 && <section className="after since"><h2>Since the session before</h2><Against s={latest} props={props} most={8} /></section>}
       <After project={project} open={open} />
     </main>
   )

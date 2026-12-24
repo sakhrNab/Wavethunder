@@ -2,7 +2,7 @@
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
 import { compare, useTimeline } from './api'
-import { type Drafts, type Entry, type Ground, type Lane, type Net, type Project, type Ref, type Seen, type State, type Switch as Sw, type Target, type Version, GLOBAL, flipOne, forgetOne, inProject, k, loads, ownState, parseRef, readable, refId, refName, stateOf, stateWord, weights } from './model'
+import { type Drafts, type Entry, type Ground, type Lane, type Net, type Project, type Ref, type Seen, type State, type Switch as Sw, type Target, type Version, GLOBAL, flipOne, forgetOne, inProject, k, loads, ownState, parseRef, readable, refId, refName, sayState, stateOf, stateWord, unset, weights } from './model'
 import { iconOf, kindOf } from './kinds'
 import { dayOf, daysOf, stopsOf } from './story'
 import { Button, Icon, Switch } from './ui/controls'
@@ -43,9 +43,10 @@ export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set
   )
 }
 
-const KIND_OF: Record<Ref['control'], Entry['kind']> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook' }
+type Sign = Entry['kind'] | 'limit'
+const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit' }
 /** The sign of a kind, in its colour. */
-const Mark = ({ kind }: { kind: Entry['kind'] }) => <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>
+const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' ? <span className="kind-mark core"><Icon name="limit" size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
 
 interface TurnProps extends Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'> { /** The projects the line speaks of. */ ids: readonly string[]; info: Known }
 /** One thing in the projects of a line: whether it is on there now, and whether a choice for it waits. */
@@ -137,7 +138,7 @@ interface Step { setup: string | null; ref: string; was: State; now: State; /** 
 function settingRows({ setup, ref, was, now, past, place, bare, act }: Step, ground: Ground): DiffRow[] {
   const r = parseRef(ref)
   const up = ground.set[GLOBAL]?.find((x) => refId(x) === ref)?.state ?? 'inherit'
-  const base: State = r.control === 'plugin' ? 'off' : 'on'
+  const base = unset(r.control)
   const real = (s: State) => stateOf({ ...r, own: s, inherited: setup === GLOBAL || up === 'inherit' ? base : up, shared: false, choices: [] }, setup ?? GLOBAL, {})
   const [a, b] = [real(was), real(now)]
   const weight = weights(ground, setup, ref, [a, b], past)
@@ -145,15 +146,20 @@ function settingRows({ setup, ref, was, now, past, place, bare, act }: Step, gro
   const name = bare ? null : <><Mark kind={KIND_OF[r.control]} />{refName(r)}</>
   const at = place ? ` ${setup === GLOBAL ? 'globally' : `in ${place}`}` : ''
   const say = (words: string) => (bare ? words[0]!.toUpperCase() + words.slice(1) : <small>{words}</small>)
+  const follow = ground.one ? 'like the project' : 'follows global'
+  if (r.control === 'limit') {
+    const word = (s: State) => `${s === 'inherit' && setup !== GLOBAL && real(s) !== 'inherit' ? `${follow}, ` : ''}${sayState(r, real(s))}${at}`
+    return [{ kind: 'gone', text: <>{name}{say(word(was))}</> }, { kind: 'new', text: <>{name}{say(word(now))}</>, side: act }]
+  }
   if (loads(a) !== loads(b)) {
     const on = loads(b)
     const word = b === 'manual' ? 'only when you type it' : on ? (past ? 'came on' : 'goes on') : past ? 'went off' : 'goes off'
-    const more = b === 'name' ? ', name only' : on && now === 'inherit' && setup !== GLOBAL ? ', follows global' : !on && !weight.was && ground.size(ref) > 0 ? ', not loaded last time' : ''
+    const more = b === 'name' ? ', name only' : on && now === 'inherit' && setup !== GLOBAL ? `, ${follow}` : !on && !weight.was && ground.size(ref) > 0 ? ', not loaded last time' : ''
     return [{ kind: on ? 'new' : 'gone', size: shown(on ? weight.now : weight.was), text: <>{name}{say(`${word}${at}${more}`)}</>, side: act }]
   }
   // The same at the start as before: then no line may carry a number, and the new one says what it is good for.
   const same = a === b
-  const word = (s: State) => (s === 'inherit' ? `${stateWord(setup, s)}${setup === GLOBAL ? '' : `, ${loads(real(s)) ? 'on' : 'off'}`}` : `${stateWord(setup, s)}${same && setup !== GLOBAL ? ', whatever global says' : ''}`)
+  const word = (s: State) => (s === 'inherit' ? `${ground.one ? 'Like the project' : stateWord(setup, r, s)}${setup === GLOBAL ? '' : `, ${loads(real(s)) ? 'on' : 'off'}`}` : `${stateWord(setup, r, s)}${same && setup !== GLOBAL ? ', whatever global says' : ''}`)
   return [{ kind: 'gone', size: shown(weight.was), text: <>{name}{say(`${word(was)}${at}`)}</> }, { kind: 'new', size: shown(weight.now), text: <>{name}{say(`${word(now)}${at}`)}</>, side: act }]
 }
 

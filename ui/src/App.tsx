@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Load, type Running, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup, useTimeline } from './api'
 import { Grid } from './Grid'
-import { KINDS, type Tab, countOf, kindOf } from './kinds'
+import { KINDS, type Tab, countOf, kindOf, switchesOf } from './kinds'
+import { LimitsPage } from './Limits'
 import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
+import { type One, type OneState, OneBar, Which, useOne } from './One'
+import { draftsForOne, groundForOne, projectForOne, setupForOne } from './alone'
 import { SetupPage } from './Setup'
 import { Sheet } from './Sheet'
 import { Startup } from './Startup'
 import { TimelinePage } from './Timeline'
-import { Button, Icon, type IconName, Menu, Picker, useDismiss, useWide } from './ui/controls'
+import { Button, Icon, type IconName, Menu, Picker, Segmented, useDismiss, useWide } from './ui/controls'
 import { Back } from './Back'
 import { GroundProvider, VersionDiff, stepRows } from './Changes'
 import { Diff } from './ui/diff'
@@ -39,6 +42,10 @@ export interface ScreenProps {
   version: number
   /** The sessions open right now, in any project. */
   running: readonly Running[]
+  /** The page is about this one session and no other: every choice counts for it alone. */
+  one: One | null
+  /** Sessions with a setup of their own, and the way to one of them. */
+  own: { state: OneState; go: (session: string) => void }
 }
 
 function Editions({ features }: { features: Feature[] }) {
@@ -90,8 +97,8 @@ function withPicks(d: Drafts, changes: ReturnType<typeof difference>): Drafts {
   return out
 }
 
-type Page = 'strike' | 'setup' | 'grid' | 'time'
-const PAGES: readonly Page[] = ['strike', 'setup', 'grid', 'time']
+type Page = 'strike' | 'setup' | 'limits' | 'grid' | 'time'
+const PAGES: readonly Page[] = ['strike', 'setup', 'limits', 'grid', 'time']
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
 const remembered = (name: string) => sessionStorage.getItem(`wt-${name}`) ?? ''
 const remember = (name: string, value: string) => sessionStorage.setItem(`wt-${name}`, value)
@@ -130,6 +137,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const everywhere = useSetup(GLOBAL, version).data
   const running = useRunning(version)
   const select = (next: string) => { remember('project', next); setId(next) }
+  const one = useOne({ project, running, sessions: setup.data?.sessions ?? [], version, queue })
+  /** The pages about what a session loads can speak of one session. The others tell of every one there was. */
+  const inOne = one.id !== null && (page === 'strike' || page === 'limits' || (page === 'setup' && kind !== 'session'))
   const open = (next: Page) => { remember('page', next); setPage(next); setTarget(null) }
   const openKind = (next: string) => { const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
 
@@ -170,6 +180,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   })
   const { versions, set, here } = report
   const ground = useMemo(() => groundOf(projects, set, count), [projects, set, count])
+  const alone = useMemo(() => (inOne && project ? projectForOne(project) : null), [inOne, project])
+  const aloneSetup = useMemo(() => (inOne && setup.data ? setupForOne(setup.data) : null), [inOne, setup.data])
+  const aloneGround = useMemo(() => (inOne && project ? groundForOne(ground, project.id, [...project.items.flatMap((i) => (i.switch ? [i.switch] : [])), ...(setup.data ? switchesOf(setup.data) : [])]) : ground), [inOne, project, ground, setup.data])
   const takeBack = (v: number, again = false) => settle(async () => report1(await undoOnly(v), again ? 'put back, as a new version' : 'taken back, as a new version'))
   /** A step over several versions writes at once, so it is shown first. */
   const [ask, setAsk] = useState<number | null>(null)
@@ -205,7 +218,14 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   if (!project) {
     return <main className="message failed"><Icon name="bolt" size={600} /><h1>No projects yet</h1><p>Open a folder with Claude Code once, then scan again.</p><Button variant="primary" icon="refresh" onClick={again}>Scan again</Button></main>
   }
-  const screen: ScreenProps = { project, projects, names, drafts, setDrafts, select, deeper: openKind, open: setTarget, set, versions, here, target, setup, everywhere, version, running }
+  const all: ScreenProps = {
+    project, projects, names, drafts, setDrafts, select, deeper: openKind, open: setTarget, set, versions, here, target, setup, everywhere, version, running, one: null,
+    own: { state: one, go: (session) => { one.choose(session); open('strike') } },
+  }
+  const picks = draftsForOne(project.id, one.picks)
+  const screen: ScreenProps = alone && one.id ? {
+    ...all, project: alone, drafts: picks, setDrafts: (next) => one.set(next[project.id] ?? {}, aloneGround), setup: { ...setup, data: aloneSetup }, everywhere: null, one: { id: one.id, name: one.name(one.id) },
+  } : all
   const every = setIn(projects.map((p) => p.id))
   /** Every page says the same of a project: what its next start will load, as it is set now. */
   const nextStart = (p: Project) => k(totals(p, {}).after)
@@ -225,24 +245,37 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   )
   const steps = history.length > 1 || future[0]
   return (
-    <GroundProvider value={ground}>
-      <nav className="side" aria-label="Places">
+    <GroundProvider value={aloneGround}>
+      <nav className={inOne ? 'side one' : 'side'} aria-label="Places">
         <p className="brand"><Icon name="bolt" size={20} />Wavethunder</p>
+        <div className="side-who">
         <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
+          <Segmented label="Which sessions this is about" value={inOne ? 'one' : 'every'} options={[{ value: 'every', label: 'Every session' }, { value: 'one', label: 'One session' }]}
+            onChange={(v) => { if (v === 'every') return one.choose(null); if (!one.id) one.begin(); if (!inOne && page !== 'strike' && page !== 'limits' && !(page === 'setup' && kind !== 'session')) open('strike') }} />
+          {inOne && <Which one={one} running={running} project={project.id} size={`${k(totals(screen.project, screen.drafts).after)} at its start`} />}
+        </div>
         <div className="side-places scroll">
           <ul aria-label="This project">
             {place('strike', 'bolt', 'Overview')}
-            {KINDS.map((x) => place('setup', x.icon, x.label, { tab: x.id, family: x.family, size: setup.data ? countOf(x, setup.data, drafts) : undefined, live: x.id === 'session' ? running.filter((r) => r.project === project.id).length : 0 }))}
+            {KINDS.map((x) => place('setup', x.icon, x.label, { tab: x.id, family: x.family, size: screen.setup.data ? countOf(x, screen.setup.data, screen.drafts) : undefined, live: x.id === 'session' ? running.filter((r) => r.project === project.id).length : 0 }))}
+            {place('limits', 'limit', 'Limits', { size: (inOne ? Object.keys(one.picks).filter((r) => r.startsWith('limit:')) : (set[project.id] ?? []).filter((r) => r.control === 'limit')).length || undefined })}
           </ul>
           <h2>Every project</h2>
           <ul>{place('grid', 'board', 'All projects', { size: projects.length })}{place('time', 'timeline', 'Timeline')}</ul>
         </div>
         <div className="side-foot">
           <p className="side-say">
-            {steps ? 'Undo takes back your last choice' : last ? `You are at version ${last.number}${next ? ` of ${versions[0]!.number}` : ''}` : versions.length ? 'Before Wavethunder' : `Read at ${clock(report.generated)}`}
+            {inOne ? (one.back ? 'Undo takes back your last choice' : 'Saved as you choose') : steps ? 'Undo takes back your last choice' : last ? `You are at version ${last.number}${next ? ` of ${versions[0]!.number}` : ''}` : versions.length ? 'Before Wavethunder' : `Read at ${clock(report.generated)}`}
             <Button variant="bare" icon="refresh" label={scanning ? 'Scanning' : 'Scan again'} disabled={scanning} onClick={() => { setVersion((v) => v + 1); again() }} />
           </p>
-          <div className="side-acts">
+          {inOne ? (
+            <div className="side-acts">
+              <Peek icon="undo" label="Undo" disabled={!one.back} onClick={one.undo} what={() => one.back && <><p className="wt-menu-title">Undo your last choice</p><Diff label="What Undo changes" rows={stepRows(picks, draftsForOne(project.id, one.back), aloneGround, names)} most={10} /></>} />
+              <Peek icon="redo" label="Redo" disabled={!one.ahead} onClick={one.redo} what={() => one.ahead && <><p className="wt-menu-title">Redo your choice</p><Diff label="What Redo changes" rows={stepRows(picks, draftsForOne(project.id, one.ahead), aloneGround, names)} most={10} /></>} />
+              <Menu label="Reset" title="Back to the project" items={[{ label: 'Make this session like the project', note: Object.keys(one.picks).length ? `Forgets ${plural(Object.keys(one.picks).length, 'thing')} that ${Object.keys(one.picks).length === 1 ? 'differs' : 'differ'}. Its start command stops working.` : 'It is already.', disabled: !Object.keys(one.picks).length, onPick: one.forget }]} />
+              <Editions features={report.features} />
+            </div>
+          ) : <div className="side-acts">
             <Peek icon="undo" label="Undo" disabled={(history.length < 2 && (!last || waiting)) || busy} onClick={undo}
               what={() => (history.length > 1 ? <><p className="wt-menu-title">Undo your last choice</p><Diff label="What Undo changes" rows={stepRows(drafts, history.at(-2)!, ground, names)} most={10} /></> : last && <><p className="wt-menu-title">Undo version {last.number}</p><VersionDiff turned v={last} /></>)} />
             <Peek icon="redo" label="Redo" disabled={(!future[0] && (!next || waiting)) || busy} onClick={redo}
@@ -250,11 +283,11 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
             <Menu label="Reset" title="Back to defaults" items={[
               { label: `Reset ${names.get(project.id)} to global`, note: settings([project.id]) ? `Clears ${plural(settings([project.id]), 'setting')} made for this project. Waits for Apply.` : 'It does already.', disabled: !setIn([project.id]).length, onPick: () => setDrafts(reset(drafts, set, [project.id])) },
               { label: 'Reset every project to global', note: every.length ? `Clears ${plural(settings(every), 'setting')} in ${plural(every.length, 'project')}. Waits for Apply.` : 'They all do already.', disabled: !every.length, onPick: () => setDrafts(reset(drafts, set, every)) },
-              { label: "Reset global to Claude Code's defaults", note: settings([GLOBAL]) ? `Clears ${plural(settings([GLOBAL]), 'setting')} for skills, memory and hooks. Your plugins stay. Waits for Apply.` : 'Nothing is set for skills, memory or hooks. Plugins are never reset.', disabled: !setIn([GLOBAL]).length, onPick: () => setDrafts(reset(drafts, set, [GLOBAL])) },
+              { label: "Reset global to Claude Code's defaults", note: settings([GLOBAL]) ? `Clears ${plural(settings([GLOBAL]), 'setting')} for skills, memory, hooks and limits. Your plugins stay. Waits for Apply.` : 'Nothing is set for skills, memory, hooks or limits. Plugins are never reset.', disabled: !setIn([GLOBAL]).length, onPick: () => setDrafts(reset(drafts, set, [GLOBAL])) },
               { label: 'Go back to before Wavethunder', note: 'Undoes every version. You see first what that changes, and you can go forward again.', disabled: !last || busy, onPick: () => setAsk(0) },
             ]} />
             <Editions features={report.features} />
-          </div>
+          </div>}
         </div>
       </nav>
       <div className="view">
@@ -262,10 +295,11 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'strike' && <Startup {...screen} />}
           {page === 'grid' && <Grid {...screen} visit={(p) => { select(p); open('strike') }} />}
           {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} sheet={sheet} />}
+          {page === 'limits' && <LimitsPage key={`${project.id}.${one.id ?? ''}`} {...screen} />}
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}
           {target && page !== 'setup' && sheet(target, closeSheet)}
         </div>
-        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
+        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : inOne ? <OneBar one={one} project={screen.project} running={running} waiting={Object.keys(drafts[project.id] ?? {}).length} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
           forget={(at, ref) => setDrafts(at === null ? {} : ref ? forgetOne(drafts, at, ref) : { ...drafts, [at]: {} })} />}
       </div>
     </GroundProvider>

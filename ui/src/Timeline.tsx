@@ -5,7 +5,7 @@ import type { ScreenProps } from './App'
 import { type Known, NowSwitch, ThingDiff, TurnAll, VersionDiff, draftRows, known, loadedBefore, parted, useGround } from './Changes'
 import { useTimeline } from './api'
 import { switchesOf } from './kinds'
-import { type Family, GLOBAL, type Lane, STATE_LABEL, type Seen, USE, type Version, counts, flipOne, forgetOne, k, loads, plural, refId, refName, rootOf, stateOf, totals } from './model'
+import { type Family, GLOBAL, type Lane, type Seen, USE, type Version, counts, flipOne, forgetOne, k, loads, plural, refId, refName, rootOf, sayState, stateOf, totals } from './model'
 import { type Day, type Moment, type Stop, dayOf, daysOf, familyOfKind, momentsOf, stopsOf, stretches } from './story'
 import { Button, Icon, Name, Picker, Segmented, Switch } from './ui/controls'
 import { Diff } from './ui/diff'
@@ -30,7 +30,7 @@ function versionTitle(v: Version, all: readonly Version[]): string {
   const first = v.changes.flatMap((c) => c.items.map((i) => ({ i, c })))[0]
   const count = v.changes.reduce((n, c) => n + c.items.length, 0) + files.length
   const more = count > 1 ? `, and ${count - 1} more` : ''
-  if (first) return `${refName(first.i)}: ${STATE_LABEL[first.i.after]} in ${first.c.name}${more}`
+  if (first) return `${refName(first.i)}: ${sayState(first.i, first.i.after)} in ${first.c.name}${more}`
   return `${files[0]?.path.split('/').slice(-2).join('/') ?? 'Text'} edited${more}`
 }
 
