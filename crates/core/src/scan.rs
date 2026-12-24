@@ -47,6 +47,8 @@ pub struct Project {
     pub timeline: Vec<Pulse>,
     /// Messages and replies in the session the timeline was taken from.
     pub timeline_messages: usize,
+    /// Steps at which Claude Code compacted the session, so earlier hook text left the context.
+    pub compactions: Vec<usize>,
 }
 
 /// Hook text added during one step (0 to 159) of the sampled session.
@@ -122,7 +124,15 @@ fn count_use(path: &Path, used: &mut BTreeMap<String, usize>) {
 }
 
 /// Hook text over a whole session, plus the hook records for the repeating items.
-fn read_hooks(path: &Path) -> (Vec<Pulse>, usize, Vec<Value>) {
+struct Hooks {
+    timeline: Vec<Pulse>,
+    messages: usize,
+    compactions: Vec<usize>,
+    records: Vec<Value>,
+}
+
+fn read_hooks(path: &Path) -> Hooks {
+    let mut resets = Vec::new();
     let (mut raw, mut records) = (Vec::<Pulse>::new(), Vec::<Value>::new());
     // Text and script name are often separate records that share an id.
     let mut scripts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -130,6 +140,9 @@ fn read_hooks(path: &Path) -> (Vec<Pulse>, usize, Vec<Value>) {
     for line in lines(path) {
         if line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\"") {
             at += 1;
+        }
+        if line.contains("\"compact_boundary\"") && serde_json::from_str::<Value>(&line).is_ok_and(|d| d["subtype"] == "compact_boundary") {
+            resets.push(at);
         }
         if !line.contains("\"hookEvent\"") {
             continue;
@@ -159,17 +172,21 @@ fn read_hooks(path: &Path) -> (Vec<Pulse>, usize, Vec<Value>) {
             r["command"] = s.iter().next().cloned().into();
         }
     }
-    (fold(raw, at), at, records)
+    Hooks { timeline: fold(raw, at), messages: at, compactions: resets.into_iter().map(|r| step(r, at)).collect(), records }
 }
 
 fn hook_key(a: &Value) -> String {
     format!("{}|{}", a["hookEvent"].as_str().unwrap_or_default(), a["toolUseID"].as_str().unwrap_or_default())
 }
 
+fn step(at: usize, messages: usize) -> usize {
+    at * (TIMELINE_STEPS - 1) / messages.max(1)
+}
+
 fn fold(raw: Vec<Pulse>, messages: usize) -> Vec<Pulse> {
     let mut steps: BTreeMap<(usize, When), usize> = BTreeMap::new();
     for p in raw {
-        *steps.entry((p.at * (TIMELINE_STEPS - 1) / messages.max(1), p.when)).or_default() += p.chars;
+        *steps.entry((step(p.at, messages), p.when)).or_default() += p.chars;
     }
     steps.into_iter().map(|((at, when), chars)| Pulse { at, when, chars }).collect()
 }
@@ -217,8 +234,8 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
         }
     }
     let longest = sample.iter().max_by_key(|f| f.1)?;
-    let (timeline, timeline_messages, records) = read_hooks(&longest.2);
-    records.iter().for_each(|r| b.hook(r));
+    let hooks = read_hooks(&longest.2);
+    hooks.records.iter().for_each(|r| b.hook(r));
     let items = b.finish(&used);
 
     let explained: usize = items.iter().filter(|i| i.when == When::Startup).map(|i| i.tokens).sum();
@@ -236,8 +253,9 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
         unexplained_tokens: start.tokens as i64 - explained as i64,
         use_sessions: sample.len(),
         items,
-        timeline,
-        timeline_messages,
+        timeline: hooks.timeline,
+        timeline_messages: hooks.messages,
+        compactions: hooks.compactions,
     })
 }
 

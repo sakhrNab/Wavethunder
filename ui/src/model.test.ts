@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest'
-import { type Item, type Project, choiceOf, choose, flip, idle, isOff, labels, layersOf, sourcesOf, totals, useText } from './model'
+import { type Item, type Project, choiceOf, choose, flip, hookLevels, idle, isOff, k, labels, layersOf, sourcesOf, totals, useText } from './model'
 
 const item = (o: Partial<Item>): Item => ({ id: 'x', kind: 'connector', name: 'X', scope: 'global', when: 'startup', chars: 0, tokens: 100, count: 1, used: 0, ...o })
 const project = (items: Item[], o: Partial<Project> = {}): Project => ({
   id: 'p', name: 'app', path: '~/a/app', exists: true, worktree: false, temporary: false, sessions: 1, last_used: 0, version: null,
-  start_tokens: 1000, unexplained_tokens: 500, use_sessions: 3, items, timeline: [], timeline_messages: 0, ...o,
+  start_tokens: 1000, unexplained_tokens: 500, use_sessions: 3, items, timeline: [], timeline_messages: 0, compactions: [], ...o,
 })
 
 test('switching off a startup source lowers the total, a repeating hook does not', () => {
@@ -51,6 +51,16 @@ test('the plain switch changes one project and never doubles an entry', () => {
   const off = flip(flip({}, 'a', ['x'], false), 'a', ['x', 'y'], false)
   expect(off).toEqual({ a: ['x', 'y'] })
   expect(flip(off, 'a', ['x'], true)).toEqual({ a: ['y'] })
+})
+
+test('hook text piles up and drops when the session is compacted', () => {
+  const at = (n: number) => ({ at: n, when: 'message' as const, chars: 400 })
+  const l = hookLevels(project([], { timeline: [at(0), at(1), at(3)], compactions: [3] }))
+  expect(l.slice(0, 5)).toEqual([100, 200, 200, 100, 100])
+})
+
+test('sizes read well at every scale', () => {
+  expect([462, 66_032, 66_000, 999_600, 1_196_000].map(k)).toEqual(['462', '66k', '66k', '1M', '1.2M'])
 })
 
 test('projects with the same name get their parent folder', () => {

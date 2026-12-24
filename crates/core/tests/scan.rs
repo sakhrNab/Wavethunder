@@ -21,6 +21,8 @@ fn measures_a_project_without_leaking_contents() {
         "not json".into(),
         r#"{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":990},"content":[{"type":"tool_use","name":"mcp__social__post","input":{}}]}}"#.into(),
         r#"{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"UserPromptSubmit","command":"/x/guard.sh","content":"TOPSECRET hook"}}"#.into(),
+        r#"{"type":"system","subtype":"compact_boundary"}"#.into(),
+        r#"{"type":"user","message":{"content":"the words compact_boundary in a message are not one"}}"#.into(),
     ];
     fs::write(h.join(".claude/projects/-demo/a.jsonl"), rows.join("\n")).unwrap();
 
@@ -32,6 +34,7 @@ fn measures_a_project_without_leaking_contents() {
     assert_eq!((social.scope, social.used), (Scope::Project, Some(1)));
     assert!(p.items.iter().any(|i| i.kind == Kind::Memory && i.scope == Scope::Project));
     assert!(p.items.iter().any(|i| i.kind == Kind::Hook && i.when == When::Message));
+    assert_eq!((p.timeline_messages, p.compactions.len()), (2, 1));
     assert!(!serde_json::to_string(&r).unwrap().contains("TOPSECRET"));
 }
 

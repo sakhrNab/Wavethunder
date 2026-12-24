@@ -30,6 +30,7 @@ export interface Project {
   items: Item[]
   timeline: Pulse[]
   timeline_messages: number
+  compactions: number[]
 }
 export interface Feature { id: string; name: string; edition: 'free' | 'team'; built: boolean }
 export interface Report { generated: number; projects: Project[]; features: Feature[] }
@@ -98,6 +99,14 @@ export function sourcesOf(p: Project): Source[] {
   const out = [...map.values()].sort((a, b) => b.tokens - a.tokens)
   cache.set(p, out)
   return out
+}
+
+/** Hook tokens in context after each step. They pile up until Claude Code compacts the session. */
+export function hookLevels(p: Project): number[] {
+  const out = Array.from({ length: TIMELINE_STEPS }, () => 0)
+  for (const x of p.timeline) if (x.when !== 'startup') out[x.at]! += x.chars / 4
+  let level = 0
+  return out.map((added, i) => (level = (p.compactions.includes(i) ? 0 : level) + added))
 }
 
 export const startupSources = (p: Project) => sourcesOf(p).filter((s) => s.when === 'startup')
@@ -172,8 +181,8 @@ export function flip(off: Off, here: string, sourceIds: readonly string[], on: b
   return { ...off, [here]: on ? rest : [...rest, ...sourceIds] }
 }
 
-export const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+export const k = (n: number): string => n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` : (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
 /** What the screen may honestly say about use. Helper sessions are not read. */
 export function useText(s: Source, p: Project): string {

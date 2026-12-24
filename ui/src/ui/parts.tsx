@@ -1,7 +1,7 @@
 /** Pieces every Startup look shares: the preview logic, the scope bar and the source list. */
 import { useState } from 'react'
 import type { ScreenProps } from '../App'
-import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, idle, isOff, k, plural, sum, totals, useText } from '../model'
+import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, hookLevels, idle, isOff, k, plural, sum, totals, useText } from '../model'
 import { Icon, Locked, Segmented, Switch } from './controls'
 import './parts.css'
 
@@ -27,7 +27,13 @@ export type Lever = ReturnType<typeof useLever>
 /** Rough tokens that repeating hooks added over the sampled session. */
 export function hookCost(p: Project) {
   const of = (when: string) => Math.round(p.timeline.filter((x) => x.when === when).reduce((n, x) => n + x.chars, 0) / 4)
-  return { message: of('message'), tool: of('tool'), total: of('message') + of('tool'), messages: p.timeline_messages }
+  return { total: of('message') + of('tool'), peak: Math.max(0, ...hookLevels(p)), messages: p.timeline_messages }
+}
+export const hookText = (p: Project) => {
+  const c = hookCost(p)
+  if (c.total === 0) return 'Nothing, in the session measured'
+  const n = p.compactions.length
+  return `About ${k(c.total)} more over ${plural(c.messages, 'message and reply', 'messages and replies')}${n ? `, compacted ${plural(n, 'time')}` : ''}`
 }
 
 export const unusedText = (l: Lever, p: Project) =>
