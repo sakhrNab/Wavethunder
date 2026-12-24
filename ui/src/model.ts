@@ -297,6 +297,10 @@ const familyOf = (i: Item): Family => {
 }
 
 /** One thing a person would recognise: a connector, a file, a hook, or a bundle such as all skills. */
+/** Things as the data that runs in the bolt: the heaviest first, each name with its tokens. */
+export const spelled = (things: readonly { name: string; tokens: number }[]): string =>
+  `${[...things].filter((x) => x.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, 80).map((x) => `${x.name.replace(/^mcp__(claude_ai_)?/, '').replace(/_+/g, ' ')} ${x.tokens}`).join('  ') || '0'}  `
+
 export interface Source {
   id: string
   name: string

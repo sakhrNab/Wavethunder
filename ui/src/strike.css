@@ -1,6 +1,6 @@
 /* Overview. The sky holds the number and the bolt; the ground holds what each branch stands for. */
 .strike-top { position: relative; }
-.strike-top > .sky { position: absolute; left: 0; top: 0; }
+.sky-box { position: absolute; left: 0; top: 0; } .sky-box > .bolt { position: absolute; inset: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .bolt { animation: strike .95s cubic-bezier(.6, 0, .9, .6) both; }
   .landing { animation: land .5s .5s both; }

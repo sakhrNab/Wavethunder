@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { type Point, beside, strike } from './bolt'
+import { type Point, beside, letters, strike } from './bolt'
 
 const dark = { x: 1020, width: 39 }
 const bright = [{ x: 52, width: 1.8 }, { x: 294, width: 9 }, { x: 537, width: 9 }, { x: 779, width: 15 }]
@@ -25,6 +25,21 @@ test('branches never cross: the one that goes farther stays above', () => {
 test('the bolt stays below the words', () => {
   const { bright: ways } = strike(dark, bright, 576, 324)
   for (const [i, from] of [[0, 70], [1, 312]] as const) for (let x = from; x <= 500; x += 6) expect(heightAt(ways[i]!, x) - bright[i]!.width / 2).toBeGreaterThan(240)
+})
+
+test('the data stays inside its branch, and a branch thinner than a letter has none', () => {
+  const ways = strike(dark, bright, 576, 324)
+  const from = ([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) => {
+    const s = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)))
+    return Math.hypot(x - ax - (bx - ax) * s, y - ay - (by - ay) * s)
+  }
+  for (const [way, width] of [[ways.dark, 39], [ways.bright[1]!, 9.5], [ways.bright[3]!, 15], [ways.bright[0]!, 40]] as const) {
+    const { rows, size } = letters(way, width)
+    expect(rows.length).toBe(Math.max(1, Math.floor((width - 3) / 9)))
+    // At a corner the edge is farther from the middle than half the width, by at most the sharpest corner drawn.
+    for (const { x, y } of rows.flat()) expect(Math.min(...way.slice(1).map((p, i) => from([x, y], way[i]!, p)))).toBeLessThan((width / 2 - size / 4) / 0.6)
+  }
+  expect(letters(ways.bright[0]!, 1.8)).toEqual({ size: 0, rows: [] })
 })
 
 test('a way beside a straight way keeps its distance', () => {

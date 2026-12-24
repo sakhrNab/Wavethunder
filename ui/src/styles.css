@@ -85,12 +85,8 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 @keyframes reading { from { opacity: 0; } }
 
 .message { grid-column: 1 / -1; position: relative; display: grid; align-content: center; gap: 14px; padding: 0 0 6vh 12vw; overflow: hidden; }
-.message > svg { position: absolute; right: 12vw; top: 0; height: 78vh; color: var(--accent); filter: drop-shadow(0 0 26px rgb(240 220 82 / .45)); }
 .message p { max-width: 44ch; font-size: 17px; color: var(--soft); }
 .message .wt-button { justify-self: start; margin-top: 6px; }
-.message[aria-busy] > svg { animation: scan 1.6s ease-in-out infinite; }
-.message.failed > svg { color: var(--line-strong); filter: none; }
-@keyframes scan { 50% { opacity: .3; } }
 
 /* In the Mac app the three window buttons stand in the side, and the name beside them. */
 .desktop, .desktop body { overflow: hidden; overscroll-behavior: none; }

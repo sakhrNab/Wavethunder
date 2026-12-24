@@ -6,9 +6,10 @@ import { Against } from './Against'
 import { body, strike, thick } from './bolt'
 import { useGround } from './Changes'
 import { Cut, unusedIn } from './Cut'
-import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
+import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, spelled, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
 import { Button, Icon, type IconName, Name, Switch } from './ui/controls'
 import { Pile } from './ui/pile'
+import { DIGITS, Flow, stream } from './ui/flow'
 import { type Lever, hookCost, hookText, short, useLever } from './ui/parts'
 import './strike.css'
 
@@ -22,25 +23,31 @@ const kindOf = (s: Source): Kinds => (s.id.startsWith('plugin:') ? 'plugin' : s.
 /** The way itself moves too where the browser can do that. */
 const moving = (d: string) => ({ d: `path('${d}')` }) as React.CSSProperties
 
-interface Branch { id: Family; x: number; width: number; on: boolean }
+interface Branch { id: Family; x: number; width: number; on: boolean; /** What runs in it. */ text: string }
 function Bolt({ w, clear, branches }: { w: number; clear: number; branches: Branch[] }) {
-  const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0 }
+  const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0, text: DIGITS }
   const bright = branches.filter((b) => b.id !== 'core')
   const ways = strike(core, bright, clear, HERO - 20)
   const dark = body(ways.dark, core.width, 0.55)
   // A little wider than its share, so no seam shows between two that lie side by side.
-  const strands = bright.map((b, i) => ({ b, d: body(ways.bright[i]!, b.width && b.width + 0.8) }))
+  const strands = bright.map((b, i) => {
+    const width = b.width && b.width + 0.8
+    return { b, d: body(ways.bright[i]!, width), data: stream(ways.bright[i]!, width, b.text, 'lit') }
+  })
   return (
-    <svg className="sky" width={w} height={HERO} viewBox={`0 0 ${w} ${HERO}`} aria-hidden="true">
-      <defs>
-        <radialGradient id="flash" cx={core.x / w} cy="0.08" r="0.62"><stop stopColor="#3b6474" /><stop offset=".45" stopColor="#1d3d4a" stopOpacity=".75" /><stop offset="1" stopColor="#0d2028" stopOpacity="0" /></radialGradient>
-      </defs>
-      <rect width={w} height={HERO} fill="url(#flash)" />
-      <g className="bolt">
-        <path className="dark" d={dark} />
-        {['halo', 'shine', 'lit'].map((c) => <g key={c} className={c}>{strands.map(({ b, d }) => <path key={b.id} d={d} style={moving(d)} />)}</g>)}
-      </g>
-    </svg>
+    <div className="sky-box" style={{ width: w, height: HERO }}>
+      <svg className="sky" width={w} height={HERO} viewBox={`0 0 ${w} ${HERO}`} aria-hidden="true">
+        <defs>
+          <radialGradient id="flash" cx={core.x / w} cy="0.08" r="0.62"><stop stopColor="#3b6474" /><stop offset=".45" stopColor="#1d3d4a" stopOpacity=".75" /><stop offset="1" stopColor="#0d2028" stopOpacity="0" /></radialGradient>
+        </defs>
+        <rect width={w} height={HERO} fill="url(#flash)" />
+        <g className="bolt">
+          <path className="dark glass" d={dark} />
+          {['halo', 'shine', 'lit'].map((c) => <g key={c} className={c}>{strands.map(({ b, d, data }) => <path key={b.id} className={c === 'lit' && !data.wire ? 'glass' : undefined} d={d} style={moving(d)} />)}</g>)}
+        </g>
+      </svg>
+      <div className="bolt"><Flow w={w} h={HERO} streams={[stream(ways.dark, core.width, core.text, 'dark', 0.55), ...strands.map((s) => s.data)]} /></div>
+    </div>
   )
 }
 
@@ -141,6 +148,7 @@ export function Startup(props: ScreenProps) {
     const all = startupSources(project)
     return ORDER.map((family) => ({ family, sources: all.filter((s) => (locked(s) ? 'core' : s.family) === family) })).filter((f) => f.sources.length > 0)
   }, [project])
+  const texts = useMemo(() => families.map(({ sources }) => spelled(sources.flatMap((s) => (s.scope === 'rest' || s.items.length === 0 ? [{ name: DIGITS, tokens: s.tokens }] : s.items)))), [families])
   // The bolt is drawn to where the groups really stand, whatever the window does.
   useLayoutEffect(() => {
     const el = root.current!
@@ -156,7 +164,7 @@ export function Startup(props: ScreenProps) {
   const fixed = shown.byScope.fixed + shown.byScope.rest
   const branches = families.map(({ family, sources }, i): Branch => {
     const n = sources.reduce((m, s) => m + lever.live(s), 0)
-    return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0 }
+    return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0, text: texts[i]! }
   })
   const list = lever.unused
   const later = hookCost(project).peak

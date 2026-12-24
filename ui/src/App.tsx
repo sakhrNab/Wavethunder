@@ -11,6 +11,7 @@ import { Sheet } from './Sheet'
 import { Startup } from './Startup'
 import { TimelinePage } from './Timeline'
 import { Button, Icon, type IconName, Menu, Picker, useDismiss, useWide } from './ui/controls'
+import { BigBolt } from './ui/flow'
 import { Back } from './Back'
 import { GroundProvider, VersionDiff, stepRows } from './Changes'
 import { Diff } from './ui/diff'
@@ -217,7 +218,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const settings = (ids: string[]) => ids.reduce((n, x) => n + (set[x]?.length ?? 0), 0)
 
   if (!project) {
-    return <main className="message failed"><Icon name="bolt" size={600} /><h1>No projects yet</h1><p>Open a folder with Claude Code once, then scan again.</p><Button variant="primary" icon="refresh" onClick={again}>Scan again</Button></main>
+    return <main className="message"><BigBolt calm /><h1>No projects yet</h1><p>Open a folder with Claude Code once, then scan again.</p><Button variant="primary" icon="refresh" onClick={again}>Scan again</Button></main>
   }
   const all: ScreenProps = {
     project, projects, names, drafts, setDrafts, select, deeper: openKind, open: setTarget, set, versions, here, target, setup, everywhere, version, running, one: null,
@@ -313,6 +314,6 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', pause)
   }, [])
   if (load.data) return <Frame report={load.data} again={again} scanning={load.busy} failed={load.busy ? '' : load.error} />
-  if (load.error && !load.busy) return <main className="message failed"><Icon name="bolt" size={600} /><h1>Your setup could not be read</h1><p>{load.error}</p><Button variant="primary" icon="refresh" onClick={again}>Try again</Button></main>
-  return <main className="message" aria-busy="true"><Icon name="bolt" size={600} /><h1>Reading your sessions</h1><p>Measuring what each project loads. This takes a few seconds.</p></main>
+  if (load.error && !load.busy) return <main className="message"><BigBolt calm /><h1>Your setup could not be read</h1><p>{load.error}</p><Button variant="primary" icon="refresh" onClick={again}>Try again</Button></main>
+  return <main className="message" aria-busy="true"><BigBolt /><h1>Reading your sessions</h1><p>Measuring what each project loads. This takes a few seconds.</p></main>
 }

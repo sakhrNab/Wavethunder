@@ -27,6 +27,34 @@ export function body(way: readonly Point[], width: number, tip = 0.45): string {
   return `${all.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('')}Z`
 }
 
+export interface Letters { size: number; rows: { x: number; y: number; /** How far down the way it stands. */ at: number }[][] }
+/** The room one row of letters takes. */
+const ROW = 9
+/** Where letters stand in a way `width` thick, in rows that follow it. None where it is thinner than a letter. */
+export function letters(way: readonly Point[], width: number, tip = 0.45): Letters {
+  const room = width - 3
+  const n = room < 6 ? 0 : Math.max(1, Math.floor(room / ROW))
+  if (n === 0) return { size: 0, rows: [] }
+  const size = Math.min(12, (room / n) * 1.1)
+  const rows = Array.from({ length: n }, (_, r) => {
+    const off = ((r + 0.5) / n - 0.5) * room
+    const line = beside(way, (i) => off * (i === way.length - 1 ? tip : 1))
+    const row: Letters['rows'][number] = []
+    let [walked, next] = [0, size / 2]
+    for (let i = 1; i < line.length; i++) {
+      const [[ax, ay], [bx, by]] = [line[i - 1]!, line[i]!]
+      const l = Math.hypot(bx - ax, by - ay)
+      if (l === 0) continue
+      // Letters are higher than wide: side by side they stand closer than one below the other.
+      const step = size * (0.64 * (Math.abs(bx - ax) / l) + 0.92 * (Math.abs(by - ay) / l))
+      for (; next <= walked + l; next += step) { const s = (next - walked) / l; row.push({ x: ax + (bx - ax) * s, y: ay + (by - ay) * s, at: next }) }
+      walked += l
+    }
+    return row
+  })
+  return { size, rows }
+}
+
 /** Long and short runs in turn, each ended by a steep jump. */
 const RUNS = [1.45, 0.5, 1.05, 0.8]
 function jagged([ax, ay]: Point, [bx, by]: Point, run: number): Point[] {

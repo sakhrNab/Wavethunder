@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
 import { type News, useGround, useNews } from './Changes'
 import { type Kind, ago, entriesOf, sizeOf, stateIn as stateOfEntry, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, sayState, stateOf, titleOf, ENOUGH, noUse } from './model'
+import { type Drafts, type Entry, GLOBAL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, sayState, spelled, stateOf, titleOf, ENOUGH, noUse } from './model'
 import { Sessions } from './Sessions'
 import { Button, Icon, Locked, Name, Search, Segmented, Switch, useWide } from './ui/controls'
 import { Swap } from './ui/diff'
@@ -186,7 +186,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
     <main className={`kind ${kind.family}${here.length <= 6 ? ' few' : ''}`}>
       <section className="kind-list">
         <header>
-          {here.length > 0 && <Limb size={size} of={project.start_tokens} icon={kind.icon} />}
+          {here.length > 0 && <Limb size={size} of={project.start_tokens} icon={kind.icon} text={spelled(on.filter((e) => e.when === 'startup'))} />}
           <h1>{headline}</h1>
           <p className="lead">
             {today !== size && <b className="yours">{k(Math.abs(today - size))} {size < today ? 'less' : 'more'} {one ? 'in this session' : 'once you apply'}. </b>}
