@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { type Item, type Project, choiceOf, choose, flip, hookLevels, idle, isOff, k, labels, layersOf, sourcesOf, totals, useText } from './model'
+import { type Item, type Project, choiceOf, choose, flip, hookLevels, idle, isOff, k, labels, layersOf, othersWith, sourcesOf, totals, useText } from './model'
 
 const item = (o: Partial<Item>): Item => ({ id: 'x', kind: 'connector', name: 'X', scope: 'global', when: 'startup', chars: 0, tokens: 100, count: 1, used: 0, ...o })
 const project = (items: Item[], o: Partial<Project> = {}): Project => ({
@@ -45,6 +45,17 @@ test('"off here" leaves other projects alone, "only here" switches them off, "ev
   expect([isOff(only, 'a', 'x'), isOff(only, 'b', 'x'), isOff(only, 'c', 'x'), choiceOf(only, ps, 'a', 'x')]).toEqual([false, true, false, 'only'])
   const all = choose(only, ps, 'a', ['x'], 'everywhere')
   expect([isOff(all, 'b', 'x'), choiceOf(all, ps, 'a', 'x')]).toEqual([false, 'everywhere'])
+})
+
+test('a source no other project loads has no "only here" state', () => {
+  const ps = [project([item({ id: 'x' })], { id: 'a' }), project([], { id: 'b' })]
+  expect(othersWith(ps, 'a', 'x')).toEqual([])
+})
+
+test('"only here" covers repeating hooks as well', () => {
+  const hook = item({ id: 'h', kind: 'hook', when: 'message', used: null })
+  const ps = [project([hook], { id: 'a' }), project([hook], { id: 'b' })]
+  expect(choiceOf(choose({}, ps, 'a', ['h'], 'only'), ps, 'a', 'h')).toBe('only')
 })
 
 test('the plain switch changes one project and never doubles an entry', () => {

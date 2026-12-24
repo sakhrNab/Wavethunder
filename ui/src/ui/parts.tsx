@@ -1,7 +1,7 @@
 /** Pieces every Startup look shares: the preview logic, the scope bar and the source list. */
 import { useState } from 'react'
 import type { ScreenProps } from '../App'
-import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, hookLevels, idle, isOff, k, plural, sum, totals, useText } from '../model'
+import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, hookLevels, idle, isOff, k, othersWith, plural, sum, totals, useText } from '../model'
 import { Icon, Locked, Segmented, Switch } from './controls'
 import './parts.css'
 
@@ -18,6 +18,7 @@ export function useLever({ project, projects, off, setOff }: ScreenProps) {
     apply: (n: Off) => { setGhost(null); setOff(n) },
     on: (id: string) => !isOff(off, project.id, id),
     flipped: (ids: readonly string[], on: boolean) => flip(off, project.id, ids, on),
+    others: (id: string) => othersWith(projects, project.id, id).length,
     choice: (id: string) => choiceOf(off, projects, project.id, id),
     chosen: (ids: readonly string[], c: Choice) => choose(off, projects, project.id, ids, c),
   }
@@ -88,7 +89,8 @@ function Row({ s, max, project, lever }: { s: Source; max: number; project: Proj
         : <Switch on={on} label={`${s.name} in this project`} onChange={(v) => lever.apply(lever.flipped([s.id], v))} onPreview={(show) => lever.preview(show ? lever.flipped([s.id], !on) : null)} />}
       {open && (
         <div className="wt-source-more">
-          {s.scope === 'global' && <Segmented label={`Where ${s.name} loads`} value={lever.choice(s.id)} options={CHOICES} onChange={(c) => lever.apply(lever.chosen([s.id], c))} />}
+          {s.scope === 'global' && lever.others(s.id) === 0 && <p>No other project loads this.</p>}
+          {s.scope === 'global' && lever.others(s.id) > 0 && <Segmented label={`Where ${s.name} loads`} value={lever.choice(s.id)} options={CHOICES} onChange={(c) => lever.apply(lever.chosen([s.id], c))} />}
           {s.family === 'hooks' && <p>Some hooks protect you, for example by blocking dangerous commands. Check what this one does before you switch it off.</p>}
           {s.family === 'tools' && <p>{s.items[0]?.count ? `Lists ${plural(s.items[0].count, 'tool')}. ` : ''}When it is off, those tools are not available here.</p>}
           {s.family === 'rules' && <p>{s.items[0]?.kind === 'memory' ? 'What Claude remembers about this project.' : 'Claude follows these instructions from the first message.'}</p>}

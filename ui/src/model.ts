@@ -152,9 +152,13 @@ export const sum = (xs: readonly Source[]) => xs.reduce((n, s) => n + s.tokens, 
 export type Choice = 'everywhere' | 'only' | 'off'
 const without = (off: Off, projectId: string, sourceId: string) => (off[projectId] ?? []).filter((x) => x !== sourceId)
 
+/** The other projects that load this too. With none, "everywhere" and "only here" mean the same. */
+export const othersWith = (ps: readonly Project[], here: string, sourceId: string) =>
+  ps.filter((p) => p.id !== here && sourcesOf(p).some((s) => s.id === sourceId))
+
 export function choiceOf(off: Off, ps: readonly Project[], here: string, sourceId: string): Choice {
   if (isOff(off, here, sourceId)) return 'off'
-  const others = ps.filter((p) => p.id !== here && startupSources(p).some((s) => s.id === sourceId))
+  const others = othersWith(ps, here, sourceId)
   return others.length > 0 && others.every((p) => isOff(off, p.id, sourceId)) ? 'only' : 'everywhere'
 }
 
