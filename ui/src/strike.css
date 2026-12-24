@@ -37,7 +37,7 @@
 .layers { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .layers li { flex: 1; min-height: 0; display: flex; align-items: center; gap: 20px; padding-right: 28px; animation: settle .5s both; animation-delay: calc(.12s * var(--i)); }
 @keyframes settle { from { opacity: 0; } }
-.layer { flex: 1; height: 100%; display: grid; grid-template-columns: 212px 100px minmax(0, 1fr) 58px; align-items: center; gap: 0; padding: 0 0 0 28px; font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: pointer; }
+.layer { flex: 1; height: 100%; display: grid; grid-template-columns: 212px 124px minmax(0, 1fr) 70px; align-items: center; gap: 0; padding: 0 0 0 28px; font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: pointer; }
 .layer-name { display: grid; }
 .layer-bar { grid-column: 3; }
 .ridge { fill: #8f7ce0; stroke: #d9cfff; stroke-width: 2; }

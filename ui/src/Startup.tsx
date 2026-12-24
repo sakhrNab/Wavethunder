@@ -7,7 +7,7 @@ import { type Lever, PreviewLine, ScopeBar, SourceList, UnusedAction, hookCost, 
 import './strike.css'
 
 const GROUND = 190
-const BOLT = 290 // centre of the lane the bolt falls through
+const BOLT = 312 // centre of the lane the bolt falls through
 const BASE = 78 // the ground line, measured from the bottom
 /** Decoration: the bolt widens by what each layer adds. The bars beside it carry the exact size. */
 function boltPath(x: number, rowH: number, widths: readonly number[], grow = 0): string {
@@ -39,7 +39,8 @@ function sparks(x: number, rowH: number, rows: number): string {
   return Array.from({ length: rows }, (_, i) => {
     const side = i % 2 ? 1 : -1
     const y = (i + 0.35) * rowH
-    return `M${x} ${y}l${side * 34} ${rowH * 0.16}l${side * 8} ${rowH * 0.14}l${side * 30} ${rowH * 0.2}`
+    // Short, and between the rows, so they never cross a label or a bar.
+    return `M${x} ${y + rowH * 0.42}l${side * 26} ${rowH * 0.08}l${side * 7} ${rowH * 0.07}l${side * 20} ${rowH * 0.08}`
   }).join('')
 }
 
