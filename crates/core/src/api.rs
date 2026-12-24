@@ -1,4 +1,4 @@
-//! What the screens can ask for. Setups are named by project id; '' is the global setup.
+//! What the screens can ask for, in the browser and in the desktop app. Setups are named by project id; '' is the global setup.
 //! A folder path never comes from the browser: ids are looked up in the last scan.
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +7,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use wavethunder_core::{
+use crate::{
     Project, Report,
     apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     catalog, limits, own,
@@ -51,7 +51,7 @@ impl Api {
         let mut store = Store::open(&data.join("wavethunder.db"))?;
         recover(&home, &data, &mut store);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: wavethunder_core::editions::FEATURES }, home, data, store, logs: Logs::default(), seen: limits::Seen::default() })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, home, data, store, logs: Logs::default(), seen: limits::Seen::default() })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {

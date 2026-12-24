@@ -3,9 +3,9 @@
 //! Safety: listens on 127.0.0.1 only, answers only its own host name (stops DNS rebinding), needs a
 //! random key made at each start, and allows no other site to read or change anything.
 
-use crate::api::Api;
 use std::{fs, io::Read, path::{Component, Path, PathBuf}};
 use tiny_http::{Header, Method, Request, Response, Server};
+use wavethunder_core::api::Api;
 
 fn random_key() -> std::io::Result<String> {
     let mut b = [0u8; 24];

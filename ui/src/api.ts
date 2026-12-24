@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Limits } from './limit'
 import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
 import type { Own } from './alone'
+import { ask } from './desktop'
 
 /** The key arrives after '#', with an optional page behind it: `#key/setup`. */
 const [fromUrl = '', page = ''] = location.hash.slice(1).split('/')
@@ -16,6 +17,11 @@ function key(): string {
 }
 
 async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (ask) {
+    const answer = await ask<T>(path, body).catch((e: unknown) => { throw new Error(typeof e === 'string' && e ? e : 'That did not work.') })
+    signal?.throwIfAborted()
+    return answer
+  }
   let r: Response
   try {
     r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Wavethunder-Key': key() }, body: body ? JSON.stringify(body) : null, signal: signal ?? null })

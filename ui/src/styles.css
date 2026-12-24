@@ -92,6 +92,11 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .message.failed > svg { color: var(--line-strong); filter: none; }
 @keyframes scan { 50% { opacity: .3; } }
 
+/* In the Mac app the three window buttons stand in the side, and the name beside them. */
+.desktop, .desktop body { overflow: hidden; overscroll-behavior: none; }
+.mac:not(.full) .brand { padding-left: 72px; }
+@media (max-width: 1279px) { .mac:not(.full) .brand .wt-icon { display: none; } }
+
 @media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .editions-panel { left: -92px; } }
 @media (max-height: 820px) { .place { height: 33px; } }
 @media (max-height: 740px) { .place { height: 30px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }

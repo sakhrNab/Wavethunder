@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A bolt strikes a wave: the name as a picture. The plate follows Apple's grid, 824 of 1024. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b5563" />
+      <stop offset=".55" stop-color="#12303b" />
+      <stop offset="1" stop-color="#0a1b22" />
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f8f93" />
+      <stop offset="1" stop-color="#0f4a56" />
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#35c4b8" />
+      <stop offset="1" stop-color="#136571" />
+    </linearGradient>
+    <linearGradient id="strike" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe0" />
+      <stop offset="1" stop-color="#f0dc52" />
+    </linearGradient>
+    <radialGradient id="light" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#bff1ec" stop-opacity=".5" />
+      <stop offset="1" stop-color="#7fd0d2" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="hit" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#fffbe0" stop-opacity=".95" />
+      <stop offset="1" stop-color="#fffbe0" stop-opacity="0" />
+    </radialGradient>
+    <clipPath id="plate"><rect x="100" y="100" width="824" height="824" rx="186" /></clipPath>
+  </defs>
+  <g clip-path="url(#plate)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#night)" />
+    <ellipse cx="512" cy="500" rx="400" ry="400" fill="url(#light)" />
+    <path d="M100 690 C220 610 330 610 450 680 S700 760 924 640 V924 H100 Z" fill="url(#far)" />
+    <path d="M618 60 L318 530 H486 L414 800 L724 412 H548 L700 60 Z" fill="url(#strike)" stroke="#fffbe0" stroke-width="10" stroke-linejoin="round" />
+    <path d="M100 800 C210 730 330 728 440 790 S720 860 924 752 V924 H100 Z" fill="url(#near)" />
+    <ellipse cx="420" cy="792" rx="190" ry="52" fill="url(#hit)" />
+  </g>
+</svg>

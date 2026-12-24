@@ -4,6 +4,7 @@
 //! and reports names, sizes and counts, never the contents of instructions, memory, hooks or
 //! conversations.
 
+pub mod api;
 pub mod apply;
 pub mod catalog;
 pub mod controls;

@@ -5,6 +5,7 @@ use crate::Project;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    env,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -27,14 +28,21 @@ pub struct Running {
     pub started_at: i64,
 }
 
-/// Where Claude Code is, also when the app was not started from a terminal and knows no search path.
-fn program(home: &Path) -> PathBuf {
-    let own = home.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" });
-    if own.is_file() { own } else { "claude".into() }
+/// Where Claude Code, and the Node.js it may need, get installed. An app that was not started from a terminal is told
+/// of none of these folders.
+fn places(home: &Path) -> Vec<PathBuf> {
+    let usual = [home.join(".local/bin"), home.join(".claude/local"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    usual.into_iter().chain(env::var_os("PATH").iter().flat_map(env::split_paths)).collect()
+}
+
+fn program(places: &[PathBuf]) -> PathBuf {
+    let name = if cfg!(windows) { "claude.exe" } else { "claude" };
+    places.iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| "claude".into())
 }
 
 fn ask(home: &Path) -> Option<Value> {
-    let mut child = Command::new(program(home)).args(["agents", "--json"]).env("HOME", home).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let places = places(home);
+    let mut child = Command::new(program(&places)).args(["agents", "--json"]).env("HOME", home).env("PATH", env::join_paths(&places).ok()?).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = child.stdout.take()?;
     let (send, got) = mpsc::channel();
     thread::spawn(move || {
@@ -81,6 +89,17 @@ pub fn running(home: &Path, projects: &[Project]) -> Vec<Running> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn finds_claude_code_where_it_was_installed() {
+        let home = env::temp_dir().join(format!("wavethunder-places-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        let file = home.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" });
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(program(&places(&home)), file);
+        assert_eq!(program(&[home.join("empty")]), PathBuf::from("claude"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn lists_what_has_a_process_newest_first() {
