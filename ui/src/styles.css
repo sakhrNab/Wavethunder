@@ -79,7 +79,9 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 @keyframes reading { from { opacity: 0; } }
 
 .message { grid-column: 1 / -1; position: relative; display: grid; align-content: center; gap: 14px; padding: 0 0 6vh 12vw; overflow: hidden; }
-.message p { max-width: 44ch; font-size: 17px; color: var(--soft); }
+.message > :not(.big-bolt) { position: relative; }
+.message h1 { max-width: 470px; }
+.message p { max-width: min(44ch, 470px); font-size: 17px; color: var(--soft); }
 .message .wt-button { justify-self: start; margin-top: 6px; }
 
 /* In the Mac app the three window buttons stand in the side, and the name beside them. */

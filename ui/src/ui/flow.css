@@ -1,3 +1,8 @@
 /* The bolt. All of it is drawn in `flow.tsx`; here is only where it stands. */
 .flow { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.big-bolt { position: absolute; right: 12vw; top: 0; height: 78vh; aspect-ratio: 1; }
+/* As large as the window allows beside the words, never over them: the words need 510px, the bolt fills 79% of its box. */
+.big-bolt { position: absolute; right: 12vw; top: calc(47vh - var(--side) / 2); height: var(--side); aspect-ratio: 1; --side: max(150px, min(78vh, (76vw - 510px) / .79)); }
+/* No room beside the words: it stands above them. */
+@media (max-width: 800px) {
+  .big-bolt { position: relative; right: auto; top: auto; justify-self: start; --side: 170px; margin-left: calc(var(--side) * -.21); }
+}

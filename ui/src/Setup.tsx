@@ -186,7 +186,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
     <main className={`kind ${kind.family}${here.length <= 6 ? ' few' : ''}`}>
       <section className="kind-list">
         <header>
-          {here.length > 0 && <Limb size={size} of={project.start_tokens} icon={kind.icon} text={spelled(on.filter((e) => e.when === 'startup'))} />}
+          {here.length > 0 && <Limb size={size} of={project.start_tokens} icon={kind.icon} loads={on.filter((e) => e.when === 'startup').map((e) => ({ tokens: e.tokens, text: spelled([e]) }))} />}
           <h1>{headline}</h1>
           <p className="lead">
             {today !== size && <b className="yours">{k(Math.abs(today - size))} {size < today ? 'less' : 'more'} {one ? 'in this session' : 'once you apply'}. </b>}

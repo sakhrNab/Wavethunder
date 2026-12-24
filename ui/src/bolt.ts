@@ -4,7 +4,7 @@ export type Point = [number, number]
 export interface Reach { x: number; width: number }
 
 /** How thick the whole start is drawn. Every branch is its share of this. */
-const FULL = 104
+const FULL = 116
 export const thick = (n: number, of: number) => (n > 0 ? Math.max(1.8, (n / Math.max(1, of)) * FULL) : 0)
 
 /** The same way, `by` to the right of someone walking it. */
@@ -42,13 +42,28 @@ export function along({ points, far }: Lane, s: number): { x: number; y: number;
   return { x: ax + (bx - ax) * part, y: ay + (by - ay) * part, angle: Math.atan2(by - ay, bx - ax) }
 }
 
-/** The room one row of letters takes. */
-const ROW = 6.6
-/** The rows of letters that lie side by side in a way `width` thick. None where it is thinner than a letter. */
-export function lanes(way: readonly Point[], width: number, tip = 0.45): { size: number; lanes: Lane[] } {
-  if (width < 4) return { size: 0, lanes: [] }
-  const n = Math.max(1, Math.round(width / ROW))
-  return { size: Math.min(8.4, (width / n) * 1.16), lanes: Array.from({ length: n }, (_, r) => lane(beside(way, (i) => ((r + 0.5) / n - 0.5) * width * (i === way.length - 1 ? tip : 1)))) }
+/** One thing that loads: its tokens, and what is written in its lane. */
+export interface Load { tokens: number; text: string }
+/** From here on something has a lane of its own. The rest shares rows of small letters, about this high. A branch thinner
+ *  than letters is only light. */
+const [OWN, ROW, LETTERS] = [8.5, 6.6, 4.6]
+/** A branch cut into lanes: what weighs much has one as thick as its share of the tokens, the heaviest on top, and all
+ *  the rest streams beside it. Together they fill the branch. */
+export function lanes(way: readonly Point[], width: number, loads: readonly Load[], tip = 0.45): { lane: Lane; width: number; /** Of the letters. */ size: number; text: string }[] {
+  const sum = loads.reduce((n, l) => n + l.tokens, 0)
+  if (width < LETTERS || sum <= 0) return []
+  const all = [...loads].sort((a, b) => b.tokens - a.tokens).map((l) => ({ text: l.text, width: (l.tokens / sum) * width }))
+  const big = all.filter((l) => l.width >= OWN)
+  const rest = all.filter((l) => l.width < OWN)
+  const left = rest.reduce((n, l) => n + l.width, 0)
+  const rows = left <= 0 ? 0 : Math.max(1, Math.round(left / ROW))
+  for (let r = 0; r < rows; r++) big.push({ text: rest.map((l) => l.text).join(''), width: left / rows })
+  let from = width / 2
+  return big.map((l) => {
+    const middle = from - l.width / 2
+    from -= l.width
+    return { ...l, size: Math.min(13, l.width * (l.width >= OWN ? 0.92 : 1.1)), lane: lane(beside(way, (i) => middle * (i === way.length - 1 ? tip : 1))) }
+  })
 }
 
 /** Long and short runs in turn, each ended by a steep jump. */
@@ -113,9 +128,10 @@ export function strike(dark: Reach, bright: readonly Reach[], clear: number, gro
     if (!right && p[0] < clear + 90) return []
     const start = beside([from, p, to], lift + bright.reduce((n, b) => n + (!right || b.x + 14 >= p[0] ? b.width : 0), 0))[1]!
     const l = Math.hypot(ax, ay)
-    const [dx, dy, size] = [ax / l, ay / l, 26 + ((i * 17) % 23)]
+    const [dx, dy, size] = [ax / l, ay / l, 60 + ((i * 37) % 50)]
     const at = (s: number, off: number): Point => [start[0] + dx * size * s - dy * off, start[1] + dy * size * s + dx * off]
-    return [[at(-0.15, 0), at(0.4, 2.5), at(0.55, -1.5), at(1, 1)], ...(i % 2 ? [[at(0.55, -1.5), at(0.9, right ? -9 : 9)]] : [])]
+    const hairs: Point[][] = [[at(0, 0), at(0.22, 5), at(0.34, -4), at(0.62, 6), at(0.7, -1), at(1, 4)], [at(0.34, -4), at(0.5, right ? -16 : 16), at(0.74, right ? -20 : 20)]]
+    return hairs.filter((f) => f.every(([x, y]) => (x > clear + 24 || y > ground - 70) && y < ground - 4))
   })
   return { forks, dark: [...down, [x + 40, 176], [x + 8, 250], [x, ground]], bright: strands.sort((a, c) => a.i - c.i).map((s) => s.way) }
 }

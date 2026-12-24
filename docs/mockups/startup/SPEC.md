@@ -37,9 +37,10 @@ mail program (kinds), city lights at night (board), a river seen from above with
 7. Every control comes from `ui/src/ui/controls.tsx`. No native control, no look of its own on a page.
 8. Motion plays once, under two seconds, and shows what changed. Reduced motion shows the end. One exception: the
    bolt lives (`ui/src/ui/flow.tsx`). It is light made of data: its letters are the names and tokens of what really loads
-   in that branch, digits where the log has no name. Thickness stays the share of the tokens. A strike runs down a branch
-   every few seconds and lights up the group it lands on. The hairs of light at its turns mean nothing and stay clear of
-   the words. All of it is one canvas, because Safari and the Mac app do not blur parts of a drawing. It rests when
+   in that branch, digits where the log has no name. Thickness is the share of the tokens, of a branch and of each lane in
+   it: what weighs much has a lane of its own, the rest shares rows of small letters. Every few seconds a branch is
+   struck, turns white, lights up its group and cools down until the names are back. The hairs of light at its turns show
+   only then, mean nothing and stay clear of the words. All of it is one canvas, because Safari and the Mac app do not blur parts of a drawing. It rests when
    scrolled away, slows down behind other windows and stands still with reduced motion.
 9. Designed for 1494 by 797, then 1385 by 780, 1177 by 710 and 1900 by 1000.
 

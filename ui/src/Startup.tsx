@@ -3,7 +3,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
 import { Against } from './Against'
-import { strike, thick } from './bolt'
+import { type Load, strike, thick } from './bolt'
 import { useGround } from './Changes'
 import { Cut, unusedIn } from './Cut'
 import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, spelled, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
@@ -20,19 +20,19 @@ const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', ru
 /** The page that lists a source's parts one by one. */
 const kindOf = (s: Source): Kinds => (s.id.startsWith('plugin:') ? 'plugin' : s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds))
 
-interface Branch { id: Family; x: number; width: number; on: boolean; /** What runs in it. */ text: string }
+interface Branch { id: Family; x: number; width: number; on: boolean; /** What runs in it. */ loads: Load[] }
 /** The light goes on below the sky, onto the signs the branches land on. */
 const GLOW = 60
 function Bolt({ w, clear, branches }: { w: number; clear: number; branches: Branch[] }) {
-  const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0, text: DIGITS }
+  const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0, loads: [] }
   const bright = branches.filter((b) => b.id !== 'core')
   const ways = strike(core, bright, clear, HERO - 20)
   return (
     <div className="bolt" style={{ width: w, height: HERO + GLOW }}>
       <Flow w={w} h={HERO + GLOW} storm={{ x: core.x, clear, forks: ways.forks }} strands={[
-        { way: ways.dark, width: core.width, tip: 0.55, text: core.text, tone: 'dark' },
+        { way: ways.dark, width: core.width, tip: 0.55, loads: core.loads, tone: 'dark' },
         // A little wider than its share, so no gap shows between two that lie side by side.
-        ...bright.map((b, i) => ({ way: ways.bright[i]!, width: b.width && b.width + 0.8, text: b.text, tone: 'lit' as const })),
+        ...bright.map((b, i) => ({ way: ways.bright[i]!, width: b.width && b.width + 0.8, loads: b.loads, tone: 'lit' as const })),
       ]} />
     </div>
   )
@@ -135,7 +135,6 @@ export function Startup(props: ScreenProps) {
     const all = startupSources(project)
     return ORDER.map((family) => ({ family, sources: all.filter((s) => (locked(s) ? 'core' : s.family) === family) })).filter((f) => f.sources.length > 0)
   }, [project])
-  const texts = useMemo(() => families.map(({ sources }) => spelled(sources.flatMap((s) => (s.scope === 'rest' || s.items.length === 0 ? [{ name: DIGITS, tokens: s.tokens }] : s.items)))), [families])
   // The bolt is drawn to where the groups really stand, whatever the window does.
   useLayoutEffect(() => {
     const el = root.current!
@@ -151,7 +150,11 @@ export function Startup(props: ScreenProps) {
   const fixed = shown.byScope.fixed + shown.byScope.rest
   const branches = families.map(({ family, sources }, i): Branch => {
     const n = sources.reduce((m, s) => m + lever.live(s), 0)
-    return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0, text: texts[i]! }
+    return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0, loads: sources.map((s) => ({
+      tokens: lever.live(s),
+      // The name stands for itself; a bundle goes on with what is in it. What the log does not name is digits.
+      text: s.scope === 'rest' || s.items.length === 0 ? DIGITS : s.items.length === 1 || family === 'tools' ? `${short(s)} ${k(lever.live(s))}   ` : `${short(s)} ${k(lever.live(s))}   ${spelled(s.items)} `,
+    })) }
   })
   const list = lever.unused
   const later = hookCost(project).peak
