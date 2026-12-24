@@ -1,5 +1,5 @@
 /** The only place controls are designed. A screen passes logic (label, action, state), never a look. */
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import './controls.css'
 
 const PATHS = {
@@ -8,65 +8,86 @@ const PATHS = {
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
   undo: 'M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3',
   redo: 'M15 5l5 5-5 5M20 10H10a5 5 0 0 0 0 10h3',
-  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
   refresh: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',
   close: 'M6 6l12 12M18 6L6 18',
   bolt: 'M13 2L5 13.5h6L10 22l9-12.5h-6.5z',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16.2 16.2L21 21',
-  left: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',
+  skill: 'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',
+  agent: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20c.8-3.6 3.6-5.5 7.5-5.5s6.7 1.9 7.5 5.5',
+  plugin: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
+  connector: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+  instructions: 'M6 3h8l4 4v14H6zM9.5 12h5M9.5 16h5',
+  memory: 'M7 4h10v16l-5-3.8L7 20z',
+  hook: 'M15 3v11.5a4.5 4.5 0 0 1-9 0V12l3 2.5M12.5 3h5',
+  session: 'M5 20v-7M10 20V6M15 20v-9M20 20V9',
+  board: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z',
+  timeline: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
 } as const
 export type IconName = keyof typeof PATHS
 
 export const Icon = ({ name, size = 16 }: { name: IconName; size?: number }) => (
-  <svg className="wt-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>
+  <svg className={`wt-icon${name === 'bolt' ? ' solid' : ''}`} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>
 )
+
+/** A technical name that may break after its own signs, never in the middle of a word. */
+export const Name = ({ children }: { children: string }) => <>{children.split(/(?<=[/_.:-])/).map((x, i) => <Fragment key={i}>{i > 0 && <wbr />}{x}</Fragment>)}</>
+
+/** Follows the width of the window, for layouts that change what is shown and not only where. */
+export function useWide(query: string): boolean {
+  const [wide, setWide] = useState(() => matchMedia(query).matches)
+  useEffect(() => {
+    const m = matchMedia(query)
+    const change = () => setWide(m.matches)
+    m.addEventListener('change', change)
+    return () => m.removeEventListener('change', change)
+  }, [query])
+  return wide
+}
 
 interface ButtonProps {
   children?: ReactNode
   icon?: IconName
-  /** Needed when there is no visible text. */
+  /** Needed when there is no visible text. It is also shown while pointing at the button. */
   label?: string
-  variant?: 'primary' | 'quiet'
+  /** `primary` is the one main action. `bare` has no box until pointed at, for a button in every row. */
+  variant?: 'primary' | 'quiet' | 'bare'
   disabled?: boolean
   expanded?: boolean
   onClick: () => void
 }
 export const Button = ({ children, icon, label, variant = 'quiet', disabled, expanded, onClick }: ButtonProps) => (
-  <button type="button" className={`wt-button ${variant}${children ? '' : ' only-icon'}`} aria-label={label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>
+  <button type="button" className={`wt-button ${variant}${children ? '' : ' only-icon'}`} aria-label={label} data-tip={children ? undefined : label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>
     {icon && <Icon name={icon} />}
     {children}
   </button>
 )
 
-/** `follows` draws the switch hollow: it shows what applies, but nothing is set here. */
-interface SwitchProps { on: boolean; follows?: boolean; label: string; onChange: (on: boolean) => void; onPreview?: (showing: boolean) => void }
-export const Switch = ({ on, follows, label, onChange, onPreview }: SwitchProps) => (
+/** `mixed`: on in some of the places it stands for. `bare` leaves the word out where a column says it. */
+interface SwitchProps { on: boolean; mixed?: boolean; bare?: boolean; label: string; onChange: (on: boolean) => void; onPreview?: (showing: boolean) => void }
+export const Switch = ({ on, mixed, bare, label, onChange, onPreview }: SwitchProps) => (
   <button
-    type="button" role="switch" aria-checked={on} aria-label={label} className={`wt-switch${follows ? ' follows' : ''}`}
+    type="button" role={mixed ? 'checkbox' : 'switch'} aria-checked={mixed ? 'mixed' : on} aria-label={label} className="wt-switch"
     onClick={() => onChange(!on)}
     onPointerEnter={() => onPreview?.(true)} onPointerLeave={() => onPreview?.(false)}
     onFocus={() => onPreview?.(true)} onBlur={() => onPreview?.(false)}
   >
     <span className="wt-switch-track"><span className="wt-switch-knob" /></span>
-    <span className="wt-switch-word">{on ? 'On' : 'Off'}</span>
+    {!bare && <span className="wt-switch-word">{mixed ? 'Some' : on ? 'On' : 'Off'}</span>}
   </button>
 )
 
-/** The switch without its word, for a dense board. The cell around it is the button. */
-export const Mini = ({ on }: { on: boolean }) => <span className={`wt-mini${on ? ' on' : ''}`} aria-hidden="true"><i /></span>
-
 export interface MenuItem { label: string; note: string; disabled?: boolean; onPick: () => void }
-/** A button that opens a short list of actions. */
-export function Menu({ label, title, items }: { label: string; title: string; items: readonly MenuItem[] }) {
+/** A button that opens a short list of actions, above it. */
+export function Menu({ label, icon, title, items }: { label: string; icon?: IconName; title: string; items: readonly MenuItem[] }) {
   const [open, setOpen] = useState(false)
   const [close] = useState(() => () => setOpen(false))
   const root = useDismiss(open, close)
   return (
     <div className="wt-picker" ref={root}>
-      <Button expanded={open} onClick={() => setOpen(!open)}>{label}</Button>
+      <Button {...(icon ? { icon } : {})} expanded={open} onClick={() => setOpen(!open)}>{label}</Button>
       {open && (
-        <div className="wt-menu to-left" role="menu" aria-label={title}>
+        <div className="wt-menu above" role="menu" aria-label={title}>
           <p className="wt-menu-title">{title}</p>
           <div className="wt-options">
             {items.map((i) => <button key={i.label} type="button" role="menuitem" disabled={i.disabled} onClick={() => { close(); i.onPick() }}><span className="wt-option-text"><b>{i.label}</b><small>{i.note}</small></span></button>)}
@@ -78,14 +99,13 @@ export function Menu({ label, title, items }: { label: string; title: string; it
 }
 
 /** `Fixed` is Claude Code itself; `No switch` is something only another app can turn off. */
-export const Locked = ({ label = 'Fixed' }: { label?: 'Fixed' | 'No switch' }) => <span className="wt-locked"><Icon name="lock" size={14} />{label}</span>
+export const Locked = ({ label = 'Fixed', bare }: { label?: 'Fixed' | 'No switch'; /** Only the sign, where a column says the rest. */ bare?: boolean }) => <span className="wt-locked" title={bare ? label : undefined}><Icon name="lock" size={14} />{bare ? <span className="unseen">{label}</span> : label}</span>
 
-/** `quiet` is for filters and tabs; yellow stays for the page you are on. */
-interface SegmentedProps<T extends string> { quiet?: boolean; label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }
-export const Segmented = <T extends string>({ quiet, label, value, options, onChange }: SegmentedProps<T>) => (
-  <div className={quiet ? 'wt-segmented quiet' : 'wt-segmented'} role="group" aria-label={label}>
+interface SegmentedProps<T extends string> { label: string; value: T; options: readonly { value: T; label: string; count?: number; dot?: string }[]; onChange: (v: T) => void }
+export const Segmented = <T extends string>({ label, value, options, onChange }: SegmentedProps<T>) => (
+  <div className="wt-segmented" role="group" aria-label={label}>
     {options.map((o) => (
-      <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
+      <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.dot && <i className={`wt-dot ${o.dot}`} />}{o.label}{o.count !== undefined && <span>{o.count}</span>}</button>
     ))}
   </div>
 )
@@ -113,9 +133,9 @@ export const Search = ({ value, label, onChange, autoFocus, controls }: SearchPr
   <label className="wt-search"><Icon name="search" /><input autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label} aria-controls={controls} /></label>
 )
 
-interface PickerProps { label: string; value: string; options: readonly Option[]; onChange: (v: string) => void }
-
-export function Picker({ label, value, options, onChange }: PickerProps) {
+/** `under` is a second line in the closed picker. */
+interface PickerProps { label: string; value: string; options: readonly Option[]; under?: string; onChange: (v: string) => void }
+export function Picker({ label, value, options, under, onChange }: PickerProps) {
   const thing = label.toLowerCase()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -133,10 +153,11 @@ export function Picker({ label, value, options, onChange }: PickerProps) {
     const all = [...(root.current?.querySelectorAll<HTMLElement>('input, [role=option]') ?? [])]
     all[(all.indexOf(document.activeElement as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
   }
+  const now = options.find((o) => o.value === value)?.label
   return (
     <div className="wt-picker" ref={root} onKeyDown={open ? move : undefined}>
-      <button ref={trigger} type="button" className="wt-picker-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${options.find((o) => o.value === value)?.label ?? ''}`} onClick={() => (open ? close() : setOpen(true))}>
-        <span>{options.find((o) => o.value === value)?.label}</span>
+      <button ref={trigger} type="button" className="wt-picker-trigger" aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${now ?? ''}`} onClick={() => (open ? close() : setOpen(true))}>
+        <span className="wt-option-text"><b>{now}</b>{under && <small>{under}</small>}</span>
         <Icon name="chevron" />
       </button>
       {open && (

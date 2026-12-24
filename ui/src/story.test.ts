@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Lane } from './model'
-import { dayAt, dayOf, daysOf, momentsOf, stretches } from './story'
+import { dayOf, daysOf, momentsOf, stopsOf, stretches } from './story'
 
 const D = 86_400
 const noon = dayOf(1_760_000_000) + D / 2
@@ -31,8 +31,19 @@ test('changes of one day and kind are told together, other kinds apart', () => {
   expect(says([lane('p', [[0, []], [1, [0, 1, 2]]])]).sort()).toEqual(['on 0,1 p', 'on 2 p'])
 })
 
-test('the state on a day comes from the last sessions until then, and a line shows when it was on', () => {
+test('a line shows when a thing was on', () => {
   const days = daysOf(lane('p', [[0, [0]], [4, []], [5, []]]))
-  expect([dayAt(days, days[0]!.day + 2 * D)?.on.has(0), dayAt(days, days[1]!.day)?.on.has(0), dayAt(days, days[0]!.day - D)]).toEqual([true, false, undefined])
   expect(stretches(days, 0).map((s) => [s.on, (s.to - s.from) / D])).toEqual([[true, 4], [false, 1]])
+})
+
+test('a stop is a day on which something changed, and the days between are only counted', () => {
+  const sized = (list: [number, number, number[]][]): Lane => ({ id: 'p', sessions: list.map(([d, n, on]) => [noon + d * D, n, on]) })
+  const stops = stopsOf(sized([[0, 50_000, [0]], [1, 50_100, [0]], [2, 50_100, [0]], [3, 52_000, [0, 1]], [4, 900_000, [0, 1]], [5, 60_000, [0, 1]], [6, 60_000, [0, 1]]]), new Set())
+  expect(stops.map((s) => [(s.day - dayOf(noon)) / D, s.size, s.before, s.came, s.quiet, s.first])).toEqual([
+    [6, 60_000, 60_000, [], 0, false],
+    [5, 60_000, 52_000, [], 1, false],
+    [3, 52_000, 50_100, [1], 2, false],
+    [0, 50_000, null, [0], 0, true],
+  ])
+  expect(stopsOf(sized([]), new Set([dayOf(noon)]))).toHaveLength(1)
 })

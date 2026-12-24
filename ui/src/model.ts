@@ -107,7 +107,7 @@ export interface Lane { id: string; sessions: [number, number, number[]][] }
 export interface TimelineData { things: Seen[]; projects: Lane[] }
 
 /** One item to open in the side panel. */
-export interface Target { kind: Kinds; ref: string | null; name: string; note?: string; tab?: 'where' | 'text' | 'versions' }
+export interface Target { kind: Kinds; ref: string | null; name: string; note?: string; tab?: 'text' | 'projects' | 'versions' }
 export function targetOf(i: Item): Target {
   const s = i.switch
   if (s?.control === 'plugin') return { kind: 'plugin', ref: refId(s), name: s.key.split('@')[0]! }
@@ -131,22 +131,133 @@ export function reset(d: Drafts, set: SetMap, setups: readonly string[]): Drafts
   return { ...d, ...Object.fromEntries(setups.map((id) => [id, Object.fromEntries((set[id] ?? []).map((x) => [refId(x), 'inherit' as State]))])) }
 }
 
-/** The part of two texts that differs, with one line around it. */
-export function lines(before: string, after: string): { kind: 'gone' | 'new' | 'same' | 'cut'; text: string }[] {
+export interface DiffLine {
+  kind: 'gone' | 'new' | 'same' | 'cut'
+  text: string
+  /** The line's number: in the old text where it went, else in the new one. */
+  n?: number
+  /** From where to where a line that was reworded differs from its other version. */
+  mark?: [number, number]
+}
+const AROUND = 2
+/** Above this many comparisons the middle is shown as one block, so a huge file cannot stop the page. */
+const MOST = 4_000_000
+
+/** What went and what came, line by line, with two lines around each place. */
+export function lines(before: string, after: string): DiffLine[] {
   const [a, b] = [before.split('\n'), after.split('\n')]
   let top = 0
   while (top < Math.min(a.length, b.length) && a[top] === b[top]) top++
   let end = 0
   while (end < Math.min(a.length, b.length) - top && a.at(-1 - end) === b.at(-1 - end)) end++
-  const same = (text: string | undefined) => (text === undefined ? [] : [{ kind: 'same' as const, text }])
-  return [
-    ...(top > 1 ? [{ kind: 'cut' as const, text: `${plural(top - 1, 'line')} the same` }] : []),
-    ...same(a[top - 1]),
-    ...a.slice(top, a.length - end).map((text) => ({ kind: 'gone' as const, text })),
-    ...b.slice(top, b.length - end).map((text) => ({ kind: 'new' as const, text })),
-    ...(end > 0 ? same(a[a.length - end]) : []),
-    ...(end > 1 ? [{ kind: 'cut' as const, text: `${plural(end - 1, 'line')} the same` }] : []),
-  ]
+  const [x, y] = [a.slice(top, a.length - end), b.slice(top, b.length - end)]
+  const all: DiffLine[] = b.slice(0, top).map((text, i) => ({ kind: 'same', text, n: i + 1 }))
+  let [i, j] = [0, 0]
+  if (x.length * y.length <= MOST) {
+    // same[i][j]: how many lines the rest of both texts have in common from here on.
+    const w = y.length + 1
+    const same = new Uint32Array((x.length + 1) * w)
+    for (let p = x.length - 1; p >= 0; p--) for (let q = y.length - 1; q >= 0; q--) same[p * w + q] = x[p] === y[q] ? same[(p + 1) * w + q + 1]! + 1 : Math.max(same[(p + 1) * w + q]!, same[p * w + q + 1]!)
+    while (i < x.length && j < y.length) {
+      if (x[i] === y[j]) { all.push({ kind: 'same', text: y[j]!, n: top + j + 1 }); i++; j++ }
+      else if (same[(i + 1) * w + j]! >= same[i * w + j + 1]!) all.push({ kind: 'gone', text: x[i]!, n: top + ++i })
+      else all.push({ kind: 'new', text: y[j]!, n: top + ++j })
+    }
+  }
+  for (; i < x.length; i++) all.push({ kind: 'gone', text: x[i]!, n: top + i + 1 })
+  for (; j < y.length; j++) all.push({ kind: 'new', text: y[j]!, n: top + j + 1 })
+  b.slice(b.length - end).forEach((text, n) => all.push({ kind: 'same', text, n: b.length - end + n + 1 }))
+  return shorten(reworded(all))
+}
+
+/** Red before green in every place, and what differs inside a line that was only reworded. */
+function reworded(all: DiffLine[]): DiffLine[] {
+  const out: DiffLine[] = []
+  for (let i = 0; i < all.length;) {
+    if (all[i]!.kind === 'same') { out.push(all[i++]!); continue }
+    const place: DiffLine[] = []
+    while (i < all.length && all[i]!.kind !== 'same') place.push(all[i++]!)
+    const [gone, came] = [place.filter((l) => l.kind === 'gone'), place.filter((l) => l.kind === 'new')]
+    for (let n = 0; n < Math.min(gone.length, came.length); n++) {
+      const [p, q] = [gone[n]!.text, came[n]!.text]
+      const least = Math.min(p.length, q.length)
+      let from = 0
+      while (from < least && p[from] === q[from]) from++
+      let to = 0
+      while (to < least - from && p.at(-1 - to) === q.at(-1 - to)) to++
+      if (from + to >= Math.max(p.length, q.length) * 0.35) { gone[n] = { ...gone[n]!, mark: [from, p.length - to] }; came[n] = { ...came[n]!, mark: [from, q.length - to] } }
+    }
+    out.push(...gone, ...came)
+  }
+  return out
+}
+
+function shorten(all: DiffLine[]): DiffLine[] {
+  const near = all.map((_, i) => all.slice(Math.max(0, i - AROUND), i + AROUND + 1).some((l) => l.kind !== 'same'))
+  const out: DiffLine[] = []
+  for (let i = 0; i < all.length;) {
+    if (near[i]) { out.push(all[i++]!); continue }
+    const from = i
+    while (i < all.length && !near[i]) i++
+    out.push({ kind: 'cut', text: `${plural(i - from, 'line')} the same` })
+  }
+  return out
+}
+
+/** For a version that only a step to it brings back, with all that was in force then. */
+export const USE = 'Use this version'
+export interface WayBack { label: string; how: 'only' | 'redo' | 'goto'; id: number }
+/** The one step that turns a version's changes around. A version that was taken back is put back by taking back
+ *  the version that did it, and so on along the chain. */
+export function wayBack(v: Version, all: readonly Version[], next: number | null): WayBack {
+  const n = v.changes.reduce((m, c) => m + c.items.length + c.files.length, 0)
+  const each = n > 1 ? ` all ${n}` : ''
+  if (v.undone) return v.id === next ? { label: `Redo${each}`, how: 'redo', id: v.id } : { label: USE, how: 'goto', id: v.id }
+  let { turns } = rootOf(v, all)
+  let last = v
+  for (let by = takenBy(v, all); by; by = takenBy(by, all)) { last = by; turns++ }
+  return { label: `${turns % 2 ? 'Redo' : 'Undo'}${each}`, how: 'only', id: last.id }
+}
+/** The change a version is really about, and how often it was turned around on the way: once is undone, twice put back. */
+export function rootOf(v: Version, all: readonly Version[]): { root: Version; turns: number } {
+  let [root, turns] = [v, 0]
+  while (root.undoes !== null) {
+    const to: number = root.undoes
+    const next = all.find((y) => y.number === to)
+    turns++
+    if (!next) break
+    root = next
+  }
+  return { root, turns }
+}
+const takenBy = (v: Version, all: readonly Version[]) => all.find((x) => !x.undone && x.undoes === v.number)
+/** Its changes are in force: it is part of how things are now, and nothing took it back. */
+export function counts(v: Version, all: readonly Version[]): boolean {
+  let on = !v.undone
+  for (let by = takenBy(v, all); by; by = takenBy(by, all)) on = !on
+  return on
+}
+
+export interface Net { setup: string | null; name: string; ref?: string; now: State; then: State; file?: string }
+/** What taking all these versions back comes to: per thing how it is now, and how it was before the first of them. */
+export function net(list: readonly Version[]): Net[] {
+  const out = new Map<string, Net>()
+  for (const v of [...list].sort((a, b) => a.number - b.number)) for (const c of v.changes) {
+    for (const i of c.items) {
+      const id = `${c.setup ?? c.name}|${refId(i)}`
+      const was = out.get(id)
+      if (was) was.now = i.after; else out.set(id, { setup: c.setup, name: c.name, ref: refId(i), now: i.after, then: i.before })
+    }
+    for (const f of c.files) out.set(`file|${f.path}`, { setup: c.setup, name: c.name, now: 'on', then: 'on', file: f.path })
+  }
+  return [...out.values()].filter((x) => x.file || x.now !== x.then)
+}
+
+/** `skill:name` back into what it switches. */
+export const parseRef = (id: string): Ref => { const at = id.indexOf(':'); return { control: id.slice(0, at) as Switch['control'], key: id.slice(at + 1) } }
+export function forgetOne(drafts: Drafts, setup: string, ref: string): Drafts {
+  const { [ref]: _, ...rest } = drafts[setup] ?? {}
+  return { ...drafts, [setup]: rest }
 }
 
 export function draftsOf(list: readonly Draft[]): Drafts {
@@ -166,7 +277,7 @@ export const FAMILY_LABEL: Record<Family, string> = {
   hooks: 'Hooks',
   core: 'Claude Code itself',
 }
-export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Fixed', rest: 'Not itemised' }
+export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Fixed', rest: 'Not named in the log' }
 
 const familyOf = (i: Item): Family => {
   if (i.scope === 'fixed') return 'core'
@@ -308,7 +419,7 @@ export interface Entry {
   file: string | null
   editable: boolean
 }
-export interface Session { id: string; start_tokens: number | null; claude_version: string | null; file_bytes: number; file_modified: number }
+export interface Session { id: string; start_tokens: number | null; started_at: number | null; claude_version: string | null; file_bytes: number; file_modified: number }
 export interface Change { items: (Ref & { before: State; after: State })[] }
 export interface Setup {
   id: string
@@ -333,6 +444,21 @@ export function refName(r: Ref): string {
 }
 export const STATE_LABEL: Record<State, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off' }
 
+/** The same, said for a place: a project without a setting follows global. */
+export const stateWord = (setup: string | null, s: State) => (s === 'inherit' ? (setup === GLOBAL ? 'Not set' : 'Follows global') : STATE_LABEL[s])
+
+const KNOWN_FILE = /^(CLAUDE|AGENTS|MEMORY)(\.local)?\.md$/
+/** A file is known by its words, not by its ending: `feedback_ask_first` is "Ask first". */
+export function titleOf(e: { kind: Kinds; name: string }): string {
+  if (e.kind === 'memory' && !KNOWN_FILE.test(e.name)) {
+    const words = e.name.replace(/\.md$/, '').replace(/^(feedback|project|user|reference)[_-]/, '').replace(/[_-]+/g, ' ').trim()
+    return words ? words[0]!.toUpperCase() + words.slice(1) : e.name
+  }
+  return e.kind === 'instructions' || e.kind === 'hook' ? plainFile(e.name) : readable(e.name)
+}
+/** Without its ending, and without one word broken off at it. */
+export const plainFile = (name: string) => (KNOWN_FILE.test(name.split('/').at(-1)!) ? name : name.replace(/\.(md|sh|py|m?js|ts|cmd|rb)$/, ''))
+
 /** What the screen may honestly say about use. Helper sessions are not read. */
 export function useText(s: Source, p: Project): string {
   if (s.scope === 'fixed') return 'Always loads'
@@ -342,7 +468,13 @@ export function useText(s: Source, p: Project): string {
   return `Used ${plural(s.used, 'time')} in ${plural(p.use_sessions, 'session')}`
 }
 
-export const visible = (r: Report) => r.projects.filter((p) => p.exists && !p.temporary)
+/** A connector that was renamed keeps its key, so it gets its newest name in every project. */
+export function visible(r: Report): Project[] {
+  const names = new Map<string, string>()
+  const list = r.projects.filter((p) => p.exists && !p.temporary)
+  for (const p of [...list].sort((a, b) => b.last_used - a.last_used)) for (const i of p.items) if (i.kind === 'connector' && !names.has(i.id)) names.set(i.id, i.name)
+  return list.map((p) => (p.items.some((i) => names.has(i.id) && names.get(i.id) !== i.name) ? { ...p, items: p.items.map((i) => ({ ...i, name: names.get(i.id) ?? i.name })) } : p))
+}
 
 /** Adds the parent folder when two projects share a name. */
 export function labels(ps: readonly Project[]): Map<string, string> {

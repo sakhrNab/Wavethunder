@@ -1,16 +1,19 @@
-/** The side panel: everything about one item, changed right here. The page behind it stays usable, so a
- *  person can go from item to item without closing anything. */
+/** The open item. Where it is on stays in sight at the top; below it, the text itself, the other projects or
+ *  the versions. The page beside it stays usable, so a person can go from item to item. */
 import { type ReactNode, useEffect, useState } from 'react'
 import type { ScreenProps } from './App'
-import { readText, useSetup } from './api'
-import { type Drafts, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, flipOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, readable, refId, stateOf, toBox } from './model'
-import { Button, Icon, Search, Segmented, Switch } from './ui/controls'
+import { SeenHere, VersionDiff, draftRows, waitsFor } from './Changes'
+import { readText } from './api'
+import { ago, iconOf, switchesOf } from './kinds'
+import { type Drafts, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, parseRef, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
+import { Button, Icon, Name, Search, Segmented, Switch } from './ui/controls'
+import { Diff, TextDiff, countLines } from './ui/diff'
 import './sheet.css'
 
 const KIND: Record<Entry['kind'], string> = { skill: 'Skill', agent: 'Subagent', plugin: 'Plugin', connector: 'Connector', mcp: 'MCP server', instructions: 'Instructions', memory: 'Memory', hook: 'Hook' }
 type Loads = 'on' | 'name' | 'manual' | 'off'
 const HOW: Record<Loads, [string, string]> = {
-  on: ['Full', 'Claude sees the name and the description.'],
+  on: ['On', 'Claude sees the name and the description.'],
   name: ['Name only', 'Claude sees the name only, so it costs less and is found less easily.'],
   manual: ['Typed only', 'Claude does not see it. You can still start it by typing its name after a slash.'],
   off: ['Off', 'Hidden from Claude and from the slash menu.'],
@@ -25,41 +28,43 @@ const find = (list: Entry[], t: Target) =>
   ?? list.find((e) => e.kind === t.kind && e.name === t.name && (!t.note || e.note === t.note))
   ?? (t.ref ? undefined : list.find((e) => e.kind === t.kind && t.name.endsWith(e.name)))
 
-function Line({ name, note, children }: { name: string; note?: string; children: ReactNode }) {
-  return <li><span><b>{name}</b>{note && <small>{note}</small>}</span>{children}</li>
+function Line({ name, note, mine, children }: { name: string; note?: string; mine?: boolean; children: ReactNode }) {
+  return <li><span><b>{name}</b>{note && <small className={mine ? 'yours' : ''}>{note}</small>}</span>{children}</li>
 }
 
 function Others({ s, projects, names, drafts, setDrafts, set }: { s: Sw; projects: Project[]; names: Map<string, string>; drafts: Drafts; setDrafts: (d: Drafts) => void; set: Record<string, (Ref & { state: State })[]> }) {
-  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const all = projects.map((p) => ({ p, s: inProject(p, s, set) }))
+  const [rest, setRest] = useState(false)
+  /** What it cost there at the last start. Hooks and memory have no size of their own per project. */
+  const together = s.control === 'hooks' || s.control === 'memory'
+  const sizeIn = (p: Project) => p.items.filter((i) => i.switch && refId(i.switch) === refId(s)).reduce((n, i) => n + i.tokens, 0)
+  const all = projects.map((p) => ({ p, s: inProject(p, s, set), size: together ? 0 : sizeIn(p) })).sort((a, b) => b.size - a.size)
+  const loaded = all.filter((x) => x.size > 0)
   const on = all.filter((x) => loads(stateOf(x.s, x.p.id, drafts))).length
   const each = (f: (d: Drafts, id: string, x: Sw) => Drafts) => setDrafts(all.reduce((d, x) => f(d, x.p.id, x.s), drafts))
   const q = query.trim().toLowerCase()
   return (
-    <div className="others">
-      <Button expanded={open} icon="chevron" onClick={() => setOpen(!open)}>On in {on} of {plural(projects.length, 'project')}</Button>
-      {open && (
-        <>
-          <div className="others-all">
-            <Button onClick={() => each((d, id, x) => flipOne(d, id, x, true))}>On in all</Button>
-            <Button onClick={() => each((d, id, x) => flipOne(d, id, x, false))}>Off in all</Button>
-            <Button onClick={() => each((d, id, x) => pick(d, id, x, 'inherit'))}>All follow global</Button>
-          </div>
-          {projects.length > 8 && <Search value={query} onChange={setQuery} label="Find a project" />}
-          <ul className="where">
-            {all.filter((x) => !q || names.get(x.p.id)!.toLowerCase().includes(q)).map((x) => {
-              const own = ownState(x.s, x.p.id, drafts)
-              return (
-                <Line key={x.p.id} name={names.get(x.p.id)!} note={drafts[x.p.id]?.[refId(s)] ? 'Not applied yet' : own === 'inherit' ? 'Follows global' : 'Set here'}>
-                  <Switch on={loads(stateOf(x.s, x.p.id, drafts))} follows={own === 'inherit'} label={`In ${names.get(x.p.id)}`} onChange={(v) => setDrafts(flipOne(drafts, x.p.id, x.s, v))} />
-                </Line>
-              )
-            })}
-          </ul>
-        </>
-      )}
-    </div>
+    <>
+      <div className="others">
+        <b>{together ? '' : `Loads in ${plural(loaded.length, 'project')}. `}Switched on in {on} of {projects.length}.</b>
+        <Button onClick={() => each((d, id, x) => flipOne(d, id, x, true))}>On in all</Button>
+        <Button onClick={() => each((d, id, x) => flipOne(d, id, x, false))}>Off in all</Button>
+        <Button onClick={() => each((d, id, x) => pick(d, id, x, 'inherit'))}>All follow global</Button>
+      </div>
+      {projects.length > 8 && <Search value={query} onChange={setQuery} label="Find a project" />}
+      <ul className="where">
+        {all.filter((x) => (q ? names.get(x.p.id)!.toLowerCase().includes(q) : together || rest || x.size > 0 || loaded.length === 0)).map((x) => {
+          const own = ownState(x.s, x.p.id, drafts)
+          const waits = drafts[x.p.id]?.[refId(s)] !== undefined
+          return (
+            <Line key={x.p.id} name={names.get(x.p.id)!} mine={waits} note={waits ? 'Waiting for Apply' : `${x.size > 0 ? `${k(x.size)} tokens, ` : ''}${own === 'inherit' ? 'follows global' : 'set here'}`.replace(/^./, (c) => c.toUpperCase())}>
+              <Switch on={loads(stateOf(x.s, x.p.id, drafts))} label={`In ${names.get(x.p.id)}`} onChange={(v) => setDrafts(flipOne(drafts, x.p.id, x.s, v))} />
+            </Line>
+          )
+        })}
+      </ul>
+      {!q && !together && !rest && loaded.length > 0 && loaded.length < all.length && <Button variant="bare" icon="chevron" onClick={() => setRest(true)}>{all.length - loaded.length} more, where it did not load</Button>}
+    </>
   )
 }
 
@@ -68,6 +73,7 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
   const file = e.file!
   const [disk, setDisk] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [view, setView] = useState<'text' | 'changes'>('text')
   const [, redraw] = useState(0)
   useEffect(() => {
     let live = true
@@ -96,9 +102,11 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
   return (
     <>
       {error && <p className="soft" role="alert">{error}</p>}
-      <textarea className="wt-text" spellCheck={false} readOnly={!e.editable || mixed} aria-label={`Text of ${e.name}`} value={text} onChange={(x) => keep(x.target.value === toBox(start) ? null : { was: start, text: x.target.value })} />
+      <p className="path">{file}</p>
+      {mine && <Segmented label="Show" value={view} options={[{ value: 'text', label: 'Text' }, { value: 'changes', label: 'What you changed' }]} onChange={setView} />}
+      {mine && view === 'changes' ? <div className="text-diff scroll"><TextDiff before={toBox(start)} after={mine.text} label={`What you changed in ${file}`} /></div> : <textarea className="wt-text" spellCheck={false} readOnly={!e.editable || mixed} aria-label={`Text of ${e.name}`} value={text} onChange={(x) => keep(x.target.value === toBox(start) ? null : { was: start, text: x.target.value })} />}
       <p className="text-size">
-        <span>{k(now)} tokens{mine && now !== before && `, ${k(Math.abs(now - before))} ${now < before ? 'less' : 'more'}`}</span>
+        <span>{k(now)} tokens of text{mine && now !== before && `, ${k(Math.abs(now - before))} ${now < before ? 'less' : 'more'}`}{mine && `. ${countLines(toBox(start), mine.text)}`}</span>
         {!e.editable && <span>Belongs to a plugin. Its updates replace this file, so it is only shown.</span>}
         {e.editable && mixed && <span>This file mixes two kinds of line ends. Saving here would change them, so it is only shown.</span>}
       </p>
@@ -111,9 +119,10 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
       )}
       {e.editable && !mixed && !elsewhere && (
         <div className={mine ? 'text-save' : 'text-save calm'}>
-          <Button variant={mine ? 'primary' : 'quiet'} disabled={busy || !mine} onClick={() => { void send() }}>Save as a new version</Button>
+          {mine && <Button variant="primary" disabled={busy} onClick={() => { void send() }}>Save as a new version</Button>}
           {mine && <Button disabled={busy} onClick={() => keep(null)}>Discard</Button>}
-          <small>Changes the file now{reach}. You can undo it.</small>
+          {!mine && <Icon name="instructions" size={15} />}
+          <small>Writes the file at once{reach}. You can undo it.</small>
         </div>
       )}
     </>
@@ -122,34 +131,53 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
 
 const when = (t: number) => new Date(t * 1000).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
+/** One version, as far as it is about this item, with the button that turns it around. */
+function Past({ v, all, on, first, item, file, busy, way }: { v: Version; all: readonly Version[]; on: boolean; first: boolean; item: string | undefined; file: string | undefined; busy: boolean; way: { label: string; go: () => void } }) {
+  const [open, setOpen] = useState(first)
+  const { root, turns } = rootOf(v, all)
+  const did = turns === 0 ? '' : turns % 2 ? `, undid version ${root.number}` : `, put version ${root.number} back`
+  return (
+    <section className={`past${on ? '' : ' not'}`}>
+      <header>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="chevron" size={15} /><span><b>Version {v.number}</b><small>{when(v.at)}{did}{on ? '' : ', not in use'}</small></span></button>
+        <Button icon={way.label.startsWith('Redo') ? 'redo' : 'undo'} disabled={busy} onClick={way.go}>{way.label}</Button>
+      </header>
+      {open && <VersionDiff v={v} item={item} file={file} />}
+    </section>
+  )
+}
+
+type Part = 'text' | 'projects' | 'versions'
 interface Props extends ScreenProps {
   target: Target
-  version: number
   busy: boolean
-  close: () => void
+  /** Laid over the page, where there is no room beside it. */
+  over: boolean
+  /** Left out where the item always stands beside its list. */
+  close?: () => void
   save: (setup: string, file: string, was: string, text: string) => Promise<boolean>
-  takeBack: (v: number) => void
-  goTo: (v: number) => void
+  way: (v: Version) => { label: string; go: () => void }
 }
-export function Sheet({ target, version, busy, close, save, takeBack, goTo, project, projects, names, drafts, setDrafts, set, versions }: Props) {
-  const { data, error } = useSetup(project.id, version)
-  const [tab, setTab] = useState<'where' | 'text' | 'versions'>(target.tab ?? 'where')
-  const everywhere = useSetup(GLOBAL, version).data
+export function Sheet({ target, version, busy, over, close, save, way, project, projects, names, drafts, setDrafts, set, versions, setup, everywhere }: Props) {
+  const { data, error } = setup
+  const [part, setPart] = useState<Part | null>(target.tab ?? null)
   const here = names.get(project.id)!
   useEffect(() => {
+    if (!close) return
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLTextAreaElement)) close() }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [close])
 
   const e = data && find(data.entries, target)
-  const frame = (body: ReactNode) => (
-    <aside className="sheet" role="dialog" aria-label={`${KIND[target.kind]} ${target.name}`}>
+  const frame = (body: ReactNode, note?: string) => (
+    <aside className={close && over ? 'sheet over' : 'sheet'} role={close && over ? 'dialog' : 'region'} aria-label={`${KIND[target.kind]} ${target.name}`}>
       <header>
-        <div><p>{KIND[target.kind]}</p><h2>{readable(e ? e.name : target.name)}</h2></div>
-        <Button icon="close" label="Close" onClick={close} />
+        <p><Icon name={iconOf(target.kind)} />{KIND[target.kind]}{note && <span>{note}</span>}</p>
+        <h2><Name>{titleOf(e ?? target)}</Name></h2>
+        {close && <Button variant="bare" icon="close" label="Close" onClick={close} />}
       </header>
-      <div className="sheet-body">{body}</div>
+      {body}
     </aside>
   )
   if (!data) return frame(<p className="soft">{error || 'Opening.'}</p>)
@@ -157,66 +185,77 @@ export function Sheet({ target, version, busy, close, save, takeBack, goTo, proj
 
   const together = e.kind === 'hook' ? data.hooks : e.kind === 'memory' ? data.memory : null
   const s = together ?? e.switch
-  const g = everywhere && s ? [everywhere.hooks, everywhere.memory, ...everywhere.entries.flatMap((x) => (x.switch ? [x.switch] : []))].find((x) => refId(x) === refId(s)) : undefined
+  const g = everywhere && s ? switchesOf(everywhere).find((x) => refId(x) === refId(s)) : undefined
   const belongs = e.scope === 'project'
   const shared = e.note.includes('a parent folder')
   const state = s ? stateOf(s, project.id, drafts) : 'on'
   const own = s ? ownState(s, project.id, drafts) : 'inherit'
-  const wait = (id: string) => s && drafts[id]?.[refId(s)] !== undefined
+  const wait = (id: string) => !!s && drafts[id]?.[refId(s)] !== undefined
   const past = versions.filter((v) => v.changes.some((c) => (e.file && c.files.some((f) => f.path === e.file)) || (s && c.items.some((i) => refId(i) === refId(s)))))
-  const tabs = [{ value: 'where' as const, label: 'Where it is on' }, ...(e.file ? [{ value: 'text' as const, label: 'Text' }] : []), { value: 'versions' as const, label: past.length ? `Versions ${past.length}` : 'Versions' }]
-  const at = tabs.some((x) => x.value === tab) ? tab : 'where'
   const four = s?.control === 'skill'
+  const global = !belongs || !!together
+  /** Its own server can stand in other projects too. Then those are shown, and only those. */
+  const others = global ? projects : (e.kind === 'mcp' || e.kind === 'connector') && s ? projects.filter((p) => p.items.some((i) => i.switch && refId(i.switch) === refId(s))) : []
+  const ref = s ? refId(s) : ''
+  const waits = waitsFor(drafts, [project.id, GLOBAL], ref)
+  const parts: { value: Part; label: string; count?: number }[] = [
+    ...(e.file ? [{ value: 'text' as const, label: 'Text' }] : []),
+    ...(s && others.length > 1 ? [{ value: 'projects' as const, label: global ? 'In every project' : 'In other projects too' }] : []),
+    { value: 'versions', label: 'Changes', count: past.length + waits.length },
+  ]
+  // Not the page with "Off in all" for hooks: that would also stop the ones that protect.
+  const at = parts.find((x) => x.value === part)?.value ?? (e.kind === 'hook' ? 'versions' : parts[0]!.value)
+  const each = e.when === 'startup' ? 'At every start' : e.when === 'message' ? 'On each message' : 'At each tool call'
   return frame(
     <>
-      <Segmented quiet label="Part" value={at} options={tabs} onChange={setTab} />
-      {at === 'where' && <section>
-        {e.note && <p className="soft">{e.note}</p>}
-        {together && <p className="soft">{e.kind === 'hook' ? 'Claude Code switches all hooks together, also those that protect you.' : 'Claude Code switches all of a project\'s memory together.'}</p>}
-        {!s && <p className="soft">{e.why}</p>}
-        {s && (
-          <ul className="where">
-            {(!belongs || together) && (
-              <Line name="Global" note={wait(GLOBAL) ? 'Not applied yet' : 'Every project that follows it'}>
-                {g && g.choices.length > 0
-                  ? <Switch on={loads(stateOf(g, GLOBAL, drafts))} label="Global" onChange={(v) => setDrafts(flipOne(drafts, GLOBAL, g, v))} />
-                  : <span className="soft">{loads(s.inherited) ? 'On' : 'Off'}, set per project</span>}
-              </Line>
-            )}
-            <Line name={here} note={wait(project.id) ? 'Not applied yet' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : 'Follows global') : 'Set here'}>
-              {!four && <Switch on={loads(state)} follows={!belongs && own === 'inherit'} label={`In ${here}`} onChange={(v) => setDrafts(flipOne(drafts, project.id, s, v))} />}
-            </Line>
-          </ul>
-        )}
-        {s && four && (
-          <div className="how">
-            <Segmented label={`How it loads in ${here}`} value={state as Loads} options={(Object.keys(HOW) as Loads[]).map((v) => ({ value: v, label: HOW[v][0] }))} onChange={(v) => setDrafts(pick(drafts, project.id, s, v))} />
-            <p className="soft">{HOW[state as Loads][1]}</p>
+      <dl className="facts">
+        <div><dt>{each}</dt><dd>{e.tokens || e.kind !== 'hook' ? `${k(e.tokens)} tokens` : 'Not in the log'}</dd></div>
+        {e.used !== null && <div><dt>In {plural(project.use_sessions, 'session')} here</dt><dd className={e.used === 0 && !e.last_used ? 'idle' : ''}>{e.used > 0 ? `Used ${plural(e.used, 'time')}` : 'No use found'}</dd></div>}
+        {e.last_used && <div><dt>Last used</dt><dd>{ago(e.last_used).replace(/^./, (c) => c.toUpperCase())}</dd></div>}
+      </dl>
+      {s ? (
+        <div className={global ? 'reach' : 'reach one'}>
+          {global && (
+            <div>
+              <b>Global</b>
+              {g && g.choices.length > 0
+                ? <Switch on={loads(stateOf(g, GLOBAL, drafts))} label="Global" onChange={(v) => setDrafts(flipOne(drafts, GLOBAL, g, v))} />
+                : <span className="soft">{loads(s.inherited) ? 'On' : 'Off'}</span>}
+              <small className={wait(GLOBAL) ? 'yours' : ''}>{wait(GLOBAL) ? 'Waiting for Apply' : g && g.choices.length > 0 ? 'Every project that follows it' : 'No global switch, only one per project'}</small>
+            </div>
+          )}
+          <div>
+            <b>{here}</b>
+            {four ? <span className="soft">{HOW[state as Loads][0]}</span> : <Switch on={loads(state)} label={`In ${here}`} onChange={(v) => setDrafts(flipOne(drafts, project.id, s, v))} />}
+            <small className={wait(project.id) ? 'yours' : ''}>{wait(project.id) ? 'Waiting for Apply' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : 'Follows global') : 'Set here'}</small>
+            {own !== 'inherit' && <Button variant="bare" icon="undo" label="Reset to default here" onClick={() => setDrafts(pick(drafts, project.id, s, 'inherit'))} />}
           </div>
-        )}
-        {s && own !== 'inherit' && <Button icon="undo" onClick={() => setDrafts(pick(drafts, project.id, s, 'inherit'))}>Reset to default here</Button>}
-        {s && (!belongs || together) && projects.length > 1 && <Others s={s} projects={projects} names={names} drafts={drafts} setDrafts={setDrafts} set={set} />}
-        {!e.file && <p className="soft no-text">{e.builtin ? 'Built into Claude Code, so there is no file to edit.' : e.kind === 'connector' || e.kind === 'mcp' ? 'A server has no text of its own. Its tools are described by the server.' : e.kind === 'plugin' ? 'A plugin is a bundle. Its files belong to the plugin.' : 'No file found for this one.'}</p>}
-        <p className="soft hint"><Icon name="bolt" size={14} />Switches wait for Apply.</p>
-      </section>}
-      {at === 'text' && e.file && (
-        <section className="fill">
-          <p className="path">{e.file}</p>
-          <Text key={e.file} setup={project.id} e={e} busy={busy} version={version} reach={shared ? ', for every project below that folder' : belongs ? '' : ', for every project that uses it'} save={(file, was, text) => save(project.id, file, was, text)} />
-        </section>
+        </div>
+      ) : <p className="soft no-switch"><Icon name="lock" size={14} />{e.why}</p>}
+      {together && <p className="soft">{e.kind === 'hook' ? 'Claude Code switches all hooks together, also those that protect you.' : "Claude Code switches all of a project's memory together."}</p>}
+      {s && four && (
+        <div className="how">
+          <Segmented label={`How it loads in ${here}`} value={state as Loads} options={(Object.keys(HOW) as Loads[]).map((v) => ({ value: v, label: HOW[v][0] }))} onChange={(v) => setDrafts(pick(drafts, project.id, s, v))} />
+          <p className="soft">{HOW[state as Loads][1]}</p>
+        </div>
       )}
-      {at === 'versions' && (
-        <section>
-          {past.length === 0 && <p className="soft">Not changed here yet. Every Apply and every saved text will be listed.</p>}
-          <ul className="where">
-            {past.map((v) => (
-              <Line key={v.id} name={`Version ${v.number}`} note={`${when(v.at)}${v.undone ? ', not in use' : ''}`}>
-                {v.undone ? <Button disabled={busy} onClick={() => goTo(v.id)}>Go to it</Button> : <Button icon="undo" disabled={busy} onClick={() => takeBack(v.id)}>Undo only this</Button>}
-              </Line>
+      <nav className="parts" aria-label="Parts">{parts.map((x) => <button key={x.value} type="button" aria-pressed={at === x.value} onClick={() => setPart(x.value)}>{x.label}{x.count ? <span>{x.count}</span> : null}</button>)}</nav>
+      <section className={`part-body ${at === 'text' ? 'fill' : 'scroll'}`}>
+        {at === 'text' && e.file && <Text key={e.file} setup={project.id} e={e} busy={busy} version={version} reach={shared ? ', for every project below that folder' : belongs ? '' : ', for every project that uses it'} save={(file, was, text) => save(project.id, file, was, text)} />}
+        {at === 'projects' && s && <Others s={s} projects={others} names={names} drafts={drafts} setDrafts={setDrafts} set={set} />}
+        {at === 'versions' && (
+          <>
+            {waits.map((p) => (
+              <section key={p} className="past waits">
+                <header><span><b>Waiting for Apply</b><small>{p === GLOBAL ? 'Global setup' : here}</small></span></header>
+                <Diff label="Waiting for Apply" rows={draftRows(p, { [ref]: drafts[p]![ref]! }, set, parseRef, () => setDrafts(forgetOne(drafts, p, ref)))} />
+              </section>
             ))}
-          </ul>
-        </section>
-      )}
-    </>,
-  )
+            {past.map((v, i) => <Past key={v.id} v={v} all={versions} on={counts(v, versions)} first={i === 0} item={ref || undefined} file={e.file ?? undefined} busy={busy} way={way(v)} />)}
+            {past.length + waits.length === 0 && <p className="soft">You have not changed this yet. Every change will stand here in red and green, with its own Undo and Redo.</p>}
+            <SeenHere e={e} project={project} projects={projects} here={here} version={version} />
+          </>
+        )}
+      </section>
+    </>, e.note)
 }

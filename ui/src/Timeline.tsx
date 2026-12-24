@@ -1,11 +1,14 @@
-/** One line down through the days. Dots on it are changes: yours, with a way back, and those Claude Code's
- *  own logs show. Global changes stand left of the line, changes in one project right of it. */
+/** One line from now into the past. It is as thick as the start was large, so growth is seen before it is read.
+ *  Every stop on it is a day on which something changed, with the red and green lines open and a way back for each. */
 import { type ReactNode, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { compare, useSetup, useTimeline } from './api'
-import { type Family, type Seen, STATE_LABEL, type Switch as Sw, type Version, GLOBAL, flipOne, inProject, k, lines, loads, ownState, plural, readable, refId, refName, stateOf } from './model'
-import { type Day, type Moment, dayAt, dayOf, daysOf, familyOfKind, momentsOf, stretches } from './story'
-import { Button, Icon, Picker, Segmented, Switch } from './ui/controls'
+import { type Known, NowSwitch, Turn, TurnAll, VersionDiff, draftRows, known, thingRows } from './Changes'
+import { useTimeline } from './api'
+import { switchesOf } from './kinds'
+import { type Family, GLOBAL, type Lane, STATE_LABEL, type Seen, USE, type Version, counts, flipOne, forgetOne, k, loads, parseRef, plural, refId, refName, rootOf, stateOf, totals } from './model'
+import { type Day, type Moment, type Stop, dayOf, daysOf, familyOfKind, momentsOf, stopsOf, stretches } from './story'
+import { Button, Icon, Name, Picker, Segmented, Switch } from './ui/controls'
+import { Diff } from './ui/diff'
 import './timeline.css'
 
 const DAY = 86_400
@@ -16,22 +19,11 @@ const day = (t: number) => new Date(t * 1000).toLocaleDateString('en', { day: 'n
 const dayName = (t: number) => (t === today ? 'Today' : t === dayOf(today - DAY / 2) ? 'Yesterday' : new Date(t * 1000).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))
 
 const FAMILIES: [Family, string][] = [['tools', 'Connectors'], ['skills', 'Skills and subagents'], ['rules', 'Instructions and memory'], ['hooks', 'Hooks']]
-const NOUN: Record<Family, string> = { tools: 'connector', skills: 'skill', rules: 'file', hooks: 'hook', core: 'item' }
 
-function Texts({ change }: { change: number }) {
-  const [got, setGot] = useState<{ path: string; before: string; after: string }[] | null>(null)
-  const [error, setError] = useState('')
-  if (error) return <p>{error}</p>
-  if (!got) return <Button onClick={() => { compare(change).then(setGot).catch((e: Error) => setError(e.message)) }}>Show what changed in the text</Button>
-  return got.map((f) => (
-    <div key={f.path} className="diff">
-      {lines(f.before, f.after).map((l, i) => <p key={i} className={l.kind}>{l.kind === 'gone' ? '− ' : l.kind === 'new' ? '+ ' : ''}{l.text || ' '}</p>)}
-    </div>
-  ))
-}
-
-function versionTitle(v: Version): string {
-  if (v.undoes !== null) return `Version ${v.undoes} taken back`
+function versionTitle(v: Version, all: readonly Version[]): string {
+  const { root, turns } = rootOf(v, all)
+  if (root !== v) return `${turns % 2 ? 'You undid' : 'You put back'}: ${versionTitle(root, all)}`
+  if (v.undoes !== null) return `You took back version ${v.undoes}`
   if (v.outside) return 'Changed outside Wavethunder'
   const files = v.changes.flatMap((c) => c.files)
   const first = v.changes.flatMap((c) => c.items.map((i) => ({ i, c })))[0]
@@ -41,235 +33,288 @@ function versionTitle(v: Version): string {
   return `${files[0]?.path.split('/').slice(-2).join('/') ?? 'Text'} edited${more}`
 }
 
-function VersionMore({ v, at, busy, takeBack, goTo }: { v: Version; at: number; busy: boolean; takeBack: (v: number) => void; goTo: (v: number) => void }) {
-  return (
-    <div className="more">
-      {v.changes.map((c) => (
-        <div key={c.id}>
-          <h3>{c.name}</h3>
-          <ul>{c.items.map((i) => <li key={refId(i)}><span>{refName(i)}</span><span>{STATE_LABEL[i.before]} <Icon name="right" size={12} /> <b>{STATE_LABEL[i.after]}</b></span></li>)}</ul>
-          {c.files.map((f) => <p key={f.path}>{f.path}{f.grew !== 0 && `, ${k(Math.abs(f.grew))} tokens ${f.grew < 0 ? 'less' : 'more'}`}</p>)}
-          {c.files.length > 0 && <Texts change={c.id} />}
-        </div>
-      ))}
-      <div className="more-act">
-        {!v.undone && <Button icon="undo" disabled={busy} onClick={() => takeBack(v.id)}>Undo only this</Button>}
-        {v.id !== at && <Button disabled={busy} onClick={() => goTo(v.id)}>Make everything as it was here</Button>}
-      </div>
-    </div>
-  )
-}
+/** How bright the line is at each stop: now it glows, the past cools down. */
+const COOL = ['#fff6c4', '#c3dadd', '#8fb2bc', '#6b919e', '#527583', '#40616e']
+const glow = (i: number) => COOL[Math.min(i, COOL.length - 1)]!
+const WIDEST = 40
 
-/** One dot on the line with its words, on the global or the project side. */
-function Dot({ left, dot, title, note, open, toggle, dim, children }: { left: boolean; dot: ReactNode; title: string; note: string; open: boolean; toggle?: () => void; dim?: boolean; children?: ReactNode }) {
-  const words = <><b>{title}</b><small>{note}</small></>
+interface StopProps { name: string; i: number; size: number | null; before: number | null; top: number; node?: 'mine' | 'here' | 'first' | undefined; children: ReactNode }
+/** One stop: the date and its size, the line with its step, and what changed. */
+function StopRow({ name, i, size, before, top, node, children }: StopProps) {
+  const wide = (n: number | null) => (n === null ? 0 : Math.max(4, (n / top) * WIDEST))
+  // Before the first day known there is only a thread: nothing is known, but the line goes on.
+  const [a, b] = [wide(size ?? before), before === null ? 3 : wide(before)]
+  const grew = size !== null && before !== null ? size - before : 0
   return (
-    <li className={`event${left ? ' left' : ''}${dim ? ' dim' : ''}${open ? ' open' : ''}`}>
-      <div className="event-card">
-        {toggle ? <button type="button" className="event-head" aria-expanded={open} onClick={toggle}>{words}</button> : <div className="event-head">{words}</div>}
-        {open && children}
+    <li className={`stop${before === null ? ' oldest' : ''}`} style={{ '--glow': glow(i), '--cool': glow(i + 1) } as React.CSSProperties}>
+      <div className="stop-when">
+        <b>{name}</b>
+        {size !== null && <strong>{k(size)}</strong>}
+        {Math.abs(grew) >= 100 && <em className={grew > 0 ? 'new' : 'gone'}>{grew > 0 ? '+' : '−'} {k(Math.abs(grew))}</em>}
       </div>
-      {dot}
+      <div className={`stop-line${i === 0 ? ' top' : ''}`} aria-hidden="true">
+        <i className="band now" style={{ width: a }} />
+        <i className="taper" style={{ clipPath: `polygon(calc(50% - ${a / 2}px) 0, calc(50% + ${a / 2}px) 0, calc(50% + ${b / 2}px) 100%, calc(50% - ${b / 2}px) 100%)` }} />
+        <i className="band was" style={{ width: b }} />
+        <i className={`node ${node ?? ''}`} />
+      </div>
+      <div className="stop-what">{children}</div>
     </li>
   )
 }
 
-type View = 'story' | 'item' | 'project'
-interface Props extends ScreenProps { version: number; busy: boolean; takeBack: (v: number) => void; goTo: (v: number) => void }
-export function TimelinePage({ project, projects, names, drafts, setDrafts, select, open, set, versions, here, version, busy, takeBack, goTo }: Props) {
+/** What changed at one place, with the way back for all of it. A version can be folded. */
+function Block({ title, note, acts, open, toggle, dim, children }: { title: ReactNode; note?: string; acts?: ReactNode; open?: boolean; toggle?: () => void; dim?: boolean; children: ReactNode }) {
+  const words = <><b>{title}</b>{note && <small>{note}</small>}</>
+  return (
+    <section className={`block${dim ? ' dim' : ''}`}>
+      <header>
+        {toggle ? <button type="button" aria-expanded={open} onClick={toggle}><Icon name="chevron" size={15} /><span>{words}</span></button> : <span>{words}</span>}
+        {acts}
+      </header>
+      {open !== false && children}
+    </section>
+  )
+}
+
+const FEW = 6
+interface Came { came: number[]; gone: number[]; unsure: boolean }
+const saysOf = ({ came, gone, unsure }: Came) => [came.length && `${came.length} came on`, gone.length && `${gone.length} ${unsure ? 'not loaded in the newest session' : 'went off'}`].filter(Boolean).join(', ')
+
+type View = 'story' | 'lanes'
+interface Props extends ScreenProps { busy: boolean; way: (v: Version) => { label: string; go: () => void }; goTo: (v: number) => void }
+export function TimelinePage(props: Props) {
+  const { project, projects, names, drafts, setDrafts, select, open, versions, here, version, busy, way, goTo, everywhere, set } = props
   const { data, error } = useTimeline(version)
   const [view, setView] = useState<View>('story')
-  const [chosen, setChosen] = useState('')
-  const [days, setDays] = useState<'7' | '30' | '90'>('30')
+  const [whose, setWhose] = useState<'every' | 'one'>('one')
   const [family, setFamily] = useState<Family | 'all'>('all')
-  const [whose, setWhose] = useState<'every' | 'one'>('every')
-  const [picked, setPicked] = useState(today)
-  const [shown, setShown] = useState('')
-  const [full, setFull] = useState(false)
-  const from = dayOf(now - Number(days) * DAY)
+  const [chosen, setChosen] = useState('')
+  const [back, setBack] = useState(30)
+  /** Opened or closed by hand. The newest versions are open by themselves. */
+  const [shown, setShown] = useState<Record<string, boolean>>({})
+  const from = dayOf(today - (back - 1.5) * DAY)
   const name = names.get(project.id)!
 
   const things = useMemo(() => data?.things ?? [], [data])
   const lanes = useMemo(() => (data?.projects ?? []).filter((l) => names.has(l.id)).map((l) => ({ id: l.id, days: daysOf(l) })), [data, names])
-  /** In how many projects a thing was seen, the switch behind it, and whether it is a global thing. */
+  /** In how many projects a thing was seen. */
   const count = useMemo(() => {
     const n = new Map<number, number>()
     for (const l of lanes) for (const t of new Set(l.days.flatMap((d) => [...d.on]))) n.set(t, (n.get(t) ?? 0) + 1)
     return n
   }, [lanes])
-  const { switches, scopes } = useMemo(() => {
-    const switches = new Map<string, Sw>()
-    const scopes = new Map<string, string>()
-    for (const p of projects) for (const i of p.items) { if (i.switch && !switches.has(i.id)) switches.set(i.id, i.switch); scopes.set(i.id, i.scope) }
-    return { switches, scopes }
-  }, [projects])
-  const isGlobal = useMemo(() => (t: number) => { const s = scopes.get(things[t]!.item); return s ? s !== 'project' : (count.get(t) ?? 0) > 1 }, [scopes, things, count])
+  const info: Known = useMemo(() => known(projects), [projects])
+  const { label, sizes } = info
+  const isGlobal = useMemo(() => (t: number) => { const s = info.scopes.get(things[t]!.item); return s ? s !== 'project' : (count.get(t) ?? 0) > 1 }, [info, things, count])
   const moments = useMemo(() => momentsOf(lanes, things, isGlobal), [lanes, things, isGlobal])
+  /** The same change in several projects at once, so most likely made globally. */
+  const wide = useMemo(() => new Map(moments.filter((m) => m.wide).flatMap((m) => m.things.map((t) => [`${t}:${m.on}`, m] as [string, Moment]))), [moments])
 
-  const label = (t: Seen) => readable(t.name.split('/').slice(-2).join('/'))
-  const title = (m: Moment) => {
-    const all = m.things.map((t) => label(things[t]!))
-    const end = m.on ? 'came on' : !m.unsure ? 'went off' : all.length > 1 ? 'were missing' : 'was missing'
-    if (all.length <= 3) return `${all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]} ${end}`
-    return `${plural(all.length, NOUN[m.family])} ${end}`
-  }
-  const look = (t: Seen, id: string) => { if (id !== project.id) select(id); const s = switches.get(t.item); open({ kind: t.kind as 'skill', ref: s && s.control !== 'hooks' && s.control !== 'memory' ? refId(s) : null, name: t.name }) }
-  const toggle = (id: string) => setShown(shown === id ? '' : id)
+  const look = (t: Seen, id: string) => { if (id !== project.id) select(id); open(info.target(t)) }
+  const inFamily = (t: number) => family === 'all' || familyOfKind(things[t]!.kind) === family
+  const word = FAMILIES.find(([f]) => f === family)?.[1].toLowerCase()
 
-  // ---- the story
+  // ---- what changed
+  const lane: Lane = data?.projects.find((l) => l.id === project.id) ?? { id: project.id, sessions: [] }
   const ofProject = (v: Version) => v.changes.some((c) => c.setup === project.id || c.setup === GLOBAL)
-  const mine = versions.filter((v) => whose === 'every' || ofProject(v))
-  const seen = moments.filter((m) => m.at >= from && (family === 'all' || m.family === family) && (whose === 'every' || m.projects.includes(project.id)))
-  const firstAt = versions.at(-1)?.at ?? now
-  const entries: { at: number; id: string; row: ReactNode }[] = [
-    ...mine.map((v) => {
-      const id = `v${v.id}`
-      const only = v.changes.length === 1 && v.changes[0]!.setup !== GLOBAL
-      return { at: v.at, id, row: (
-        <Dot key={id} left={!only} dim={v.undone} open={shown === id} toggle={() => toggle(id)} title={versionTitle(v)}
-          note={`${clock(v.at)}, version ${v.number}${v.id === here ? ', you are here' : v.undone ? ', not in use' : ''}`}
-          dot={<span className={`dot mine${v.id === here ? ' here' : ''}`}>{v.number}</span>}><VersionMore v={v} at={here} busy={busy} takeBack={takeBack} goTo={goTo} /></Dot>
-      ) }
-    }),
-    { at: firstAt - 1, id: 'start', row: (
-      <li key="start" className="start">
-        <span className={`dot bolt${here === 0 ? ' here' : ''}`}><Icon name="bolt" size={18} /></span>
-        <p><b>Before Wavethunder</b><small>{here === 0 ? 'You are here. Your own changes will appear above, each with a way back.' : 'As your setup was before the first change.'} Everything below comes from your sessions' logs.</small></p>
-        {here !== 0 && <Button icon="undo" disabled={busy} onClick={() => goTo(0)}>Undo everything</Button>}
-      </li>
-    ) },
-    ...seen.map((m) => {
-      const where = m.wide ? `seen in ${plural(m.projects.length, 'project')}` : `in ${names.get(m.projects[0]!)}`
-      return { at: m.at, id: m.id, row: (
-        <Dot key={m.id} left={m.wide} open={shown === m.id} toggle={() => toggle(m.id)} title={title(m)} note={m.unsure ? `${where}, only in its newest sessions so far` : `${where}, first session at ${clock(m.at)}`} dot={<span className={`dot ${m.family} ${m.on ? 'on' : 'off'}`} />}>
-          <div className="more">
-            <ul className="chips">{m.things.map((t) => <li key={t}><Button onClick={() => look(things[t]!, m.projects.includes(project.id) ? project.id : m.projects[0]!)}>{label(things[t]!)}</Button></li>)}</ul>
-            {m.wide && <p>{m.projects.map((p) => names.get(p)).join(', ')}</p>}
-          </div>
-        </Dot>
-      ) }
-    }),
-  ].sort((a, b) => b.at - a.at)
-  const groups: { day: number; rows: ReactNode[] }[] = [{ day: today, rows: [] }]
-  for (const e of entries) {
-    const d = dayOf(e.at)
-    if (groups.at(-1)!.day !== d) groups.push({ day: d, rows: [] })
-    groups.at(-1)!.rows.push(e.row)
-  }
+  const mine = versions.filter((v) => (whose === 'every' || ofProject(v)) && v.at >= from)
+  const ownDays = new Set(mine.map((v) => dayOf(v.at)))
+  const every = stopsOf(lane, ownDays).filter((s) => s.day >= from)
+  const stops = every.map((s): Stop => ({ ...s, came: s.came.filter(inFamily), gone: s.gone.filter(inFamily) })).filter((s) => family === 'all' || s.first || s.came.length + s.gone.length > 0 || ownDays.has(s.day))
+  const inTime = moments.filter((m) => m.at >= from && (family === 'all' || m.family === family))
 
-  // ---- what was on, on the picked day
-  const own = lanes.find((l) => l.id === project.id)
-  const then = own && dayAt(own.days, picked)
-  const latest = own?.days.at(-1)
-  const onThen = then ? [...then.on].sort((a, b) => label(things[a]!).localeCompare(label(things[b]!))) : []
-  const part = (heading: string, list: number[]) => list.length > 0 && (
-    <section>
-      <h3>{heading}<span>{list.length}</span></h3>
-      {FAMILIES.map(([f, what]) => {
-        const of = list.filter((t) => familyOfKind(things[t]!.kind) === f)
-        return of.length > 0 && (
-          <div key={f} className="on-kind">
-            <h4><i className={`dot ${f} on`} />{what}<span>{of.length}</span></h4>
-            <ul>{(full ? of : of.slice(0, 5)).map((t) => <li key={t}><button type="button" onClick={() => look(things[t]!, project.id)}>{label(things[t]!)}</button>{latest && !latest.on.has(t) && <small>off now</small>}</li>)}</ul>
-            {!full && of.length > 5 && <Button onClick={() => setFull(true)}>Show {of.length - 5} more</Button>}
-          </div>
-        )
-      })}
-    </section>
+  const lines = (c: Came, ids: string[], most = FEW) => (
+    <Diff most={most} label={saysOf(c)} rows={thingRows(c.gone, c.came, things, info, (t) => look(t, ids.includes(project.id) ? project.id : ids[0]!), (t, came) => <Turn t={t} came={came} ids={ids} info={info} {...props} />,
+      (i, came) => { const m = whose === 'one' ? wide.get(`${i}:${came}`) : undefined; return m ? `global, in ${plural(m.projects.length, 'project')}` : '' })} />
   )
+  const all = (c: Came, ids: string[]) => <TurnAll came={c.came.map((i) => things[i]!)} gone={c.gone.map((i) => things[i]!)} ids={ids} info={info} {...props} />
+  const newest = new Set(mine.filter((v) => !v.undone && counts(v, versions)).slice(0, 2).map((v) => v.id))
+  const versionBlock = (v: Version) => {
+    const id = `v${v.id}`
+    const [on, w, isOpen] = [counts(v, versions), way(v), shown[id] ?? newest.has(v.id)]
+    return (
+      <Block key={id} dim={!on} open={isOpen} toggle={() => setShown({ ...shown, [id]: !isOpen })} title={versionTitle(v, versions)}
+        note={`Version ${v.number}, ${clock(v.at)}${v.id === here ? ', you are here' : ''}${on ? '' : ', not in use'}`}
+        acts={<>
+          {v.id !== here && w.label !== USE && isOpen && <Button variant="bare" disabled={busy} onClick={() => goTo(v.id)}>Go back to here</Button>}
+          <Button icon={w.label.startsWith('Redo') ? 'redo' : 'undo'} disabled={busy} onClick={w.go}>{w.label}</Button>
+        </>}>
+        <VersionDiff v={v} />
+      </Block>
+    )
+  }
+  /** Versions a later step left behind are kept, but folded away: they say nothing about how things are. */
+  const versionsOf = (d: number, list: Version[]) => {
+    const left = list.filter((v) => v.undone)
+    const id = `old${d}`
+    return (
+      <>
+        {list.filter((v) => !v.undone).map(versionBlock)}
+        {left.length > 0 && <Button variant="bare" icon="chevron" expanded={!!shown[id]} onClick={() => setShown({ ...shown, [id]: !shown[id] })}>{plural(left.length, 'version')} not in use</Button>}
+        {shown[id] && left.map(versionBlock)}
+      </>
+    )
+  }
+  const firstOwn = versions.at(-1)
+  const before = (d: number) => firstOwn && dayOf(firstOwn.at) === d && (
+    <Block key="before" title="Before Wavethunder" note={here === 0 ? 'You are here. Everything is as it was before your first change.' : 'Your setup before your first change.'} acts={here !== 0 && <Button icon="undo" disabled={busy} onClick={() => goTo(0)}>Undo everything</Button>}>{null}</Block>
+  )
+  const nodeOf = (d: number) => { const own = mine.filter((v) => dayOf(v.at) === d); return own.some((v) => v.id === here) ? 'here' as const : own.length ? 'mine' as const : undefined }
+  const waits = Object.entries(drafts).filter(([id, d]) => Object.keys(d).length > 0 && (whose === 'every' || id === project.id || id === GLOBAL))
+  const next = totals(project, drafts).after
+  const lastSize = every.find((s) => s.size !== null)?.size ?? null
+  const top = Math.max(1, next, ...every.flatMap((s) => [s.size ?? 0, s.before ?? 0]))
+  const waiting = waits.length > 0 && (
+    <StopRow key="next" name="Next start" i={0} size={whose === 'one' ? next : null} before={whose === 'one' ? lastSize : null} top={top} node="mine">
+      {waits.map(([id, d]) => (
+        <Block key={id} title={<span className="yours">Waiting for Apply</span>} note={id === GLOBAL ? 'Global setup' : names.get(id) ?? ''} acts={<Button disabled={busy} onClick={() => setDrafts({ ...drafts, [id]: {} })}>Forget</Button>}>
+          <Diff most={12} label="Waiting for Apply" rows={draftRows(id, d, set, parseRef, (ref) => setDrafts(forgetOne(drafts, id, ref)))} />
+        </Block>
+      ))}
+    </StopRow>
+  )
+  const shift = waiting ? 1 : 0
 
-  // ---- the lines of one item or one project
+  const oneLine = stops.flatMap((s, n) => {
+    const i = n + shift
+    const own = mine.filter((v) => dayOf(v.at) === s.day)
+    const kept = s.first ? { came: s.came, gone: [], unsure: false } : s
+    return [
+      <StopRow key={s.day} name={dayName(s.day)} i={i} size={s.size} before={s.before} top={top} node={nodeOf(s.day) ?? (s.first ? 'first' : undefined)}>
+        {versionsOf(s.day, own)}
+        {before(s.day)}
+        {s.first && kept.came.length > 0 && <Block title={`First session known here, ${family === 'all' ? plural(kept.came.length, 'thing') : `${kept.came.length} ${word}`} loaded`}>{lines(kept, [project.id])}</Block>}
+        {!s.first && s.came.length + s.gone.length > 0 && <Block title={saysOf(s)} acts={all(s, [project.id])}>{lines(s, [project.id])}</Block>}
+        {!s.first && own.length + s.came.length + s.gone.length === 0 && (
+          <p className="stop-note">{Math.abs((s.size ?? 0) - (s.before ?? 0)) >= 1000 ? 'The same things loaded. The difference is what the log does not name, such as your first message.' : 'The same things loaded.'}</p>
+        )}
+      </StopRow>,
+      s.quiet > 0 && family === 'all' && (
+        <li key={`q${s.day}`} className="stop calm" style={{ '--cool': glow(i + 1) } as React.CSSProperties}>
+          <span /><div className="stop-line" aria-hidden="true"><i className="band was" style={{ width: Math.max(4, ((s.before ?? 0) / top) * WIDEST) }} /></div>
+          <p className="stop-note">{plural(s.quiet, 'session')}, nothing changed</p>
+        </li>
+      ),
+    ]
+  })
+
+  /** Every project: the places that changed on each day, the global ones first. */
+  const byDay = new Map<number, Map<string, Came & { ids: string[]; wide: boolean }>>()
+  for (const m of inTime) {
+    const d = dayOf(m.at)
+    const places = byDay.get(d) ?? new Map<string, Came & { ids: string[]; wide: boolean }>()
+    const key = m.wide ? `global ${m.projects.join()}` : m.projects[0]!
+    const c = places.get(key) ?? { came: [], gone: [], unsure: false, ids: m.projects, wide: m.wide }
+    if (m.on) c.came.push(...m.things); else { c.gone.push(...m.things); c.unsure ||= m.unsure }
+    places.set(key, c)
+    byDay.set(d, places)
+  }
+  const listed = (ids: string[]) => { const n = ids.map((p) => names.get(p)!); return n.length > 4 ? `${n.slice(0, 3).join(', ')} and ${n.length - 3} more` : n.join(', ') }
+  const everyLine = [...new Set([...byDay.keys(), ...ownDays])].sort((a, b) => b - a).map((d, n) => {
+    const places = [...(byDay.get(d)?.values() ?? [])].sort((a, b) => Number(b.wide) - Number(a.wide) || b.came.length + b.gone.length - a.came.length - a.gone.length)
+    const more = shown[`d${d}`] ? 0 : Math.max(0, places.length - 4)
+    return (
+      <StopRow key={d} name={dayName(d)} i={n + shift} size={null} before={null} top={1} node={nodeOf(d)}>
+        {versionsOf(d, mine.filter((v) => dayOf(v.at) === d))}
+        {before(d)}
+        {places.slice(0, more ? 4 : undefined).map((c) => <Block key={`${c.wide}${c.ids.join()}`} title={c.wide ? 'Global' : listed(c.ids)} note={`${saysOf(c)}${c.wide ? ` in ${listed(c.ids)}` : ''}`} acts={all(c, c.ids)}>{lines(c, c.ids, 4)}</Block>)}
+        {more > 0 && <Button variant="bare" icon="chevron" onClick={() => setShown({ ...shown, [`d${d}`]: true })}>{plural(more, 'more place', 'more places')}</Button>}
+      </StopRow>
+    )
+  })
+  const older = whose === 'one' ? lane.sessions.some((s) => s[0] < from) : moments.some((m) => m.at < from)
+
+  // ---- when it was on: a line for each thing of this project, or for each project with one thing
+  const own = lanes.find((l) => l.id === project.id)
   const order = things.map((_, i) => i).filter((i) => count.has(i)).sort((a, b) => Number(familyOfKind(things[b]!.kind) === 'tools') - Number(familyOfKind(things[a]!.kind) === 'tools') || count.get(b)! - count.get(a)!)
-  const item = order.find((i) => things[i]!.item === chosen) ?? order[0] ?? 0
-  const thing = things[item]
-  const everywhere = useSetup(GLOBAL, version).data
-  const mySwitch = thing && switches.get(thing.item)
-  const g = everywhere && mySwitch ? [everywhere.hooks, everywhere.memory, ...everywhere.entries.flatMap((e) => (e.switch ? [e.switch] : []))].find((x) => refId(x) === refId(mySwitch) && x.choices.length > 0) : undefined
+  const item = order.find((i) => things[i]!.item === chosen)
+  const thing = item === undefined ? undefined : things[item]
+  const mySwitch = thing && info.switches.get(thing.item)
+  const g = everywhere && mySwitch ? switchesOf(everywhere).find((x) => refId(x) === refId(mySwitch) && x.choices.length > 0) : undefined
   const at = (t: number) => Math.min(100, Math.max(0, ((t - from) / (now - from)) * 100))
-  const step = days === '7' ? 1 : days === '30' ? 5 : 15
-  const ticks = Array.from({ length: Math.floor(Number(days) / step) + 1 }, (_, i) => dayOf(today - i * step * DAY + DAY / 2))
+  const step = back <= 30 ? 5 : back <= 90 ? 15 : 30
+  const ticks = Array.from({ length: Math.ceil(back / step) }, (_, i) => dayOf(today - i * step * DAY + DAY / 2)).filter((t) => t >= from)
   const Line = ({ list, t }: { list: Day[]; t: number }) => {
-    const all = stretches(list, t).filter((s) => s.to >= from)
+    const parts = stretches(list, t).filter((s) => s.to >= from)
     const color = familyOfKind(things[t]!.kind)
     return (
       <span className={`line ${color}`}>
         {ticks.map((x) => <i key={x} className="tick" style={{ left: `${at(x)}%` }} />)}
-        {all.map((s) => <i key={s.from} className={s.on ? 'stretch on' : 'stretch'} style={{ left: `${at(s.from)}%`, width: `${at(s.to) - at(s.from)}%` }} />)}
-        {all.map((s) => s.from >= from && s.from !== list[0]!.first && <i key={`d${s.from}`} className={`dot ${color} ${s.on ? 'on' : 'off'}`} style={{ left: `${at(s.from)}%` }} title={`${day(s.from)}: ${s.on ? 'on' : 'off'}`} />)}
+        {parts.map((s) => <i key={s.from} className={s.on ? 'stretch on' : 'stretch'} style={{ left: `${at(s.from)}%`, width: `${at(s.to) - at(s.from)}%` }} />)}
+        {parts.map((s) => s.from >= from && s.from !== list[0]!.first && <i key={`d${s.from}`} className={`turn ${s.on ? 'new' : 'gone'}`} style={{ left: `${at(s.from)}%` }} title={`${day(s.from)}: ${s.on ? 'came on' : 'went off'}`}>{s.on ? '+' : '−'}</i>)}
       </span>
     )
   }
-  const Now = ({ t, id }: { t: Seen; id: string }) => {
-    const p = projects.find((x) => x.id === id)
-    const s = p && (p.items.find((i) => i.id === t.item)?.switch ?? switches.get(t.item))
-    if (!p || !s || !s.choices.length) return <span className="now-cell">No switch</span>
-    const n = inProject(p, s, set)
-    return <span className="now-cell"><Switch on={loads(stateOf(n, id, drafts))} label={`${label(t)} in ${names.get(id)}, now`} onChange={(v) => setDrafts(flipOne(drafts, id, n, v))} /><small>{drafts[id]?.[refId(n)] ? 'Not applied yet' : ownState(n, id, drafts) !== 'inherit' ? 'Set here' : ['skill', 'plugin', 'memory', 'hooks'].includes(n.control) ? 'Follows global' : 'Not set here'}</small></span>
-  }
-  const has = thing ? lanes.filter((l) => l.days.some((d) => d.on.has(item))) : []
-  const inOwn = own ? order.filter((i) => own.days.some((d) => d.last >= from && d.on.has(i)) && (family === 'all' || familyOfKind(things[i]!.kind) === family)) : []
+  const has = item === undefined ? [] : lanes.filter((l) => l.days.some((d) => d.last >= from && d.on.has(item)))
+  const turned = (i: number) => (own ? stretches(own.days, i).filter((s) => s.to >= from).length : 0)
+  const inOwn = own ? order.filter((i) => inFamily(i) && own.days.some((d) => d.last >= from && d.on.has(i))).sort((a, b) => turned(b) - turned(a)) : []
 
-  const kinds = <Segmented quiet label="Kind" value={family} options={[{ value: 'all', label: 'All kinds' }, ...FAMILIES.map(([value, l]) => ({ value, label: l.split(' ')[0]! }))]} onChange={setFamily} />
-  let body: ReactNode
-  if (!data) body = <p className="empty">{error || 'Reading what your sessions loaded.'}</p>
-  else if (view === 'story') body = (
-    <div className="story-scroll">
-      <div className="sides"><b>Global or several projects</b><b>In one project</b></div>
-      <ol className="spine">
-        {groups.map((x, i) => {
-          const gap = i ? Math.round((groups[i - 1]!.day - x.day) / DAY) : 0
-          return (
-            <li key={x.day} style={{ paddingTop: Math.min(56, gap * 8) }}>
-              <button type="button" className="day" aria-pressed={picked === x.day} onClick={() => { setPicked(x.day); setFull(false) }}>{dayName(x.day)}</button>
-              <ol>{x.rows}</ol>
-            </li>
-          )
-        })}
-      </ol>
-      {seen.length === 0 && <p className="empty">Nothing came on or went off in these {days} days.</p>}
-    </div>
-  )
-  else body = (
-    <div className="lane-list">
-      <div className="lane head"><span>{view === 'item' ? 'Project' : `In ${name}`}</span><span className="axis">{ticks.map((x) => <i key={x} style={{ left: `${at(x)}%` }}>{x === today ? 'Today' : day(x)}</i>)}</span><span>Now</span></div>
-      {view === 'item' && thing && (
-        <div className="lane global"><b>Global</b>
-          <span className={`line ${familyOfKind(thing.kind)}`}>{moments.filter((m) => m.wide && m.at >= from && m.things.includes(item)).map((m) => <i key={m.id} className={`dot ${m.family} ${m.on ? 'on' : 'off'}`} style={{ left: `${at(m.at)}%` }} title={`${day(m.at)}: ${m.on ? 'came on' : 'went off'} in ${plural(m.projects.length, 'project')}`} />)}</span>
-          {g ? <span className="now-cell"><Switch on={loads(stateOf(g, GLOBAL, drafts))} label={`${label(thing)}, global`} onChange={(v) => setDrafts(flipOne(drafts, GLOBAL, g, v))} /><small>{drafts[GLOBAL]?.[refId(g)] ? 'Not applied yet' : 'Global'}</small></span> : <span className="now-cell">Set per project</span>}
-        </div>
-      )}
-      {view === 'item' && thing && has.map((l) => <div className="lane" key={l.id}><button type="button" onClick={() => look(thing, l.id)}>{names.get(l.id)}</button><Line list={l.days} t={item} /><Now t={thing} id={l.id} /></div>)}
-      {view === 'item' && lanes.length > has.length && <p className="empty">Not seen in {plural(lanes.length - has.length, 'other project')} in the last 90 days.</p>}
-      {view === 'project' && own && inOwn.map((i) => <div className="lane" key={i}><button type="button" onClick={() => look(things[i]!, own.id)}>{label(things[i]!)}</button><Line list={own.days} t={i} /><Now t={things[i]!} id={own.id} /></div>)}
-      {view === 'project' && inOwn.length === 0 && <p className="empty">No sessions of {name} in these {days} days.</p>}
-    </div>
-  )
+  // ---- the headline answers the question of the view
+  // It speaks of the stop on top of the line, so both say the same number.
+  const sized = every.filter((s) => s.size !== null)
+  const [last, first] = [sized[0], sized.at(-1)]
+  const weigh = (list: number[]) => list.reduce((n, t) => n + (sizes.get(things[t]!.item) ?? 0), 0)
+  const jump = last && last.before !== null ? last.size! - last.before : 0
+  const named = last && !last.first ? weigh(last.came) - weigh(last.gone) : 0
+  const grew = first && last ? last.size! - first.size! : 0
+  const on = (d: number) => (d === today ? 'today' : dayName(d) === 'Yesterday' ? 'yesterday' : `on ${day(d)}`)
+  const bigger = (n: number) => `${k(Math.abs(n))} ${n > 0 ? 'larger' : 'smaller'}`
+  const rest = 'what the log does not name, such as your first message'
+  const headline = view === 'lanes' ? (thing ? `${label(thing)} loaded in ${plural(has.length, 'project')}` : `${plural(inOwn.length, 'thing')} loaded in ${name}`)
+    : whose === 'every' ? `${plural(inTime.length, 'change')} in ${plural(new Set(inTime.flatMap((m) => m.projects)).size, 'project')}`
+    : !last || !first ? `No session of ${name} in these ${back} days`
+    : last.first ? `${lane.sessions.length === 1 ? 'One session' : 'One day'} so far, it started at ${k(last.size!)}`
+    : Math.abs(jump) >= 1000 ? `The start ${on(last.day)} is ${bigger(jump)} than ${on(last.since!)}`
+    : Math.abs(grew) >= 500 ? `The start is ${bigger(grew)} than ${on(first.day)}` : `The start is as large as ${on(first.day)}`
+  const lead = view === 'lanes' ? 'A thick line: it loaded. A thin one: it did not. Plus and minus mark the day it changed.'
+    : whose === 'every' ? `Seen in the session logs of the last ${back} days. The same change in several projects at once counts as one, made globally.`
+    : last?.first ? 'Nothing to compare it with yet. The next session here shows in red and green what changed.'
+    : !last || Math.abs(jump) < 1000 ? 'The line is as thick as the start was large.'
+    : Math.abs(named) < Math.abs(jump) * 0.1 ? `It comes from ${rest}. The things that came and went make almost no difference.`
+    : Math.sign(named) !== Math.sign(jump) || Math.abs(named) > Math.abs(jump) * 1.1 ? `The things that came and went would make it ${bigger(named)}. The rest is ${rest}.`
+    : Math.abs(Math.abs(named) - Math.abs(jump)) < Math.abs(jump) * 0.1 ? 'The plus and minus lines below explain all of it.'
+    : `${k(Math.min(Math.abs(named), Math.abs(jump)))} of it are things that came and went.${Math.abs(jump) - Math.abs(named) > 500 ? ` The rest is ${rest}.` : ''}`
 
+  const river = whose === 'one' ? oneLine : everyLine
   return (
-    <main className={view === 'story' ? 'timeline tells' : 'timeline'}>
-      <section className="time-main">
-        <header>
-          <h1>What changed, and when</h1>
-          <p className="time-key"><span><i className="dot mine" />You, here</span>{FAMILIES.map(([f, l]) => <span key={f}><i className={`dot ${f} on`} />{l}</span>)}<span><i className="dot core off" />Hollow: went off</span></p>
-        </header>
+    <main className="timeline">
+      <header>
+        <h1>{headline}</h1>
+        {data && <p className="lead">{lead}</p>}
         <div className="time-tools">
-          <Segmented quiet label="Look at" value={view} options={[{ value: 'story', label: 'Everything' }, { value: 'item', label: 'One item' }, { value: 'project', label: 'One project' }]} onChange={setView} />
-          {view === 'story' && <Segmented quiet label="Whose" value={whose} options={[{ value: 'every', label: 'All projects' }, { value: 'one', label: `Only ${name}` }]} onChange={setWhose} />}
-          {view === 'item' && thing && <Picker label="Item" value={thing.item} onChange={setChosen} options={order.map((i) => ({ value: things[i]!.item, label: label(things[i]!), note: things[i]!.kind === 'mcp' ? 'MCP server' : things[i]!.kind, value2: plural(count.get(i)!, 'project') }))} />}
-          {view !== 'item' && kinds}
-          <Segmented quiet label="How far back" value={days} options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }]} onChange={setDays} />
+          <Segmented label="Look at" value={view} options={[{ value: 'story', label: 'What changed' }, { value: 'lanes', label: 'When it was on' }]} onChange={setView} />
+          <span className="push" />
+          {view === 'story' ? <Segmented label="Whose" value={whose} options={[{ value: 'one', label: 'This project' }, { value: 'every', label: 'Every project' }]} onChange={setWhose} />
+            : <Picker label="Item" value={thing?.item ?? ''} onChange={setChosen} options={[{ value: '', label: `Everything in ${name}` }, ...order.map((i) => ({ value: things[i]!.item, label: label(things[i]!), note: things[i]!.kind === 'mcp' ? 'MCP server' : things[i]!.kind === 'agent' ? 'subagent' : things[i]!.kind, value2: plural(count.get(i)!, 'project') }))]} />}
+          {!(view === 'lanes' && thing) && <Picker label="Kind" value={family} onChange={(v) => setFamily(v as Family | 'all')} options={[{ value: 'all', label: 'All kinds' }, ...FAMILIES.map(([value, l]) => ({ value, label: l }))]} />}
         </div>
-        {body}
-      </section>
-      {view === 'story' && data && (
-        <aside className="on-day">
-          <h2>{picked === today ? 'On at the last start' : `On ${day(picked)}`}</h2>
-          <p>{then ? `${plural(onThen.length, 'item')} in ${name}, from its sessions on ${day(then.day)}.` : `No session of ${name} is known up to that day.`} Pick a day on the line to go back.</p>
-          <div className="on-list">
-            {part('From your global setup', onThen.filter(isGlobal))}
-            {part(`Only in ${name}`, onThen.filter((t) => !isGlobal(t)))}
-          </div>
-        </aside>
+      </header>
+      {!data ? <p className="none">{error || 'Reading what your sessions loaded.'}</p> : view === 'story' ? (
+        <div className={`river scroll${whose === 'every' ? ' thin' : ''}`}>
+          <ol>
+            {waiting}
+            {river}
+            {river.length === 0 && <li className="none">{family === 'all' ? `Nothing changed in these ${back} days.` : `No ${word} changed ${whose === 'one' ? 'here ' : ''}in these ${back} days.`}</li>}
+          </ol>
+          <footer>
+            {older && <Button icon="chevron" onClick={() => setBack(back === 30 ? 90 : 3650)}>Show older</Button>}
+            {!older && whose === 'one' && every.length > 0 && <p className="stop-note">The logs of this project begin here.</p>}
+          </footer>
+        </div>
+      ) : (
+        <div className="lane-list scroll">
+          <div className="lane head"><span>{thing ? 'Project' : 'Thing'}</span><span className="axis">{ticks.map((x) => <i key={x} style={{ left: `${at(x)}%` }}>{x === today ? 'Today' : day(x)}</i>)}</span><span>Now</span></div>
+          {thing && g && (
+            <div className="lane global"><b>Global</b><span className="line" />
+              <span className="now-cell"><Switch bare on={loads(stateOf(g, GLOBAL, drafts))} label={`${label(thing)}, global`} onChange={(v) => setDrafts(flipOne(drafts, GLOBAL, g, v))} />{drafts[GLOBAL]?.[refId(g)] && <small className="yours">Waiting</small>}</span>
+            </div>
+          )}
+          {thing && item !== undefined && has.map((l) => <div className="lane" key={l.id}><button type="button" onClick={() => look(thing, l.id)}><Name>{names.get(l.id)!}</Name></button><Line list={l.days} t={item} /><span className="now-cell"><NowSwitch said t={thing} id={l.id} info={info} {...props} /></span></div>)}
+          {!thing && own && inOwn.map((i) => <div className="lane" key={i}><button type="button" onClick={() => look(things[i]!, own.id)}><Name>{label(things[i]!)}</Name></button><Line list={own.days} t={i} /><span className="now-cell"><NowSwitch said t={things[i]!} id={own.id} info={info} {...props} /></span></div>)}
+          {(thing ? has : inOwn).length === 0 && <p className="none">{family === 'all' ? `Nothing loaded in these ${back} days.` : `No ${word} loaded in ${name} in these ${back} days.`}</p>}
+          {back === 30 && <footer><Button icon="chevron" onClick={() => setBack(90)}>Show 90 days</Button></footer>}
+        </div>
       )}
     </main>
   )

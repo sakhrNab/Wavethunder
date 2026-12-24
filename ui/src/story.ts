@@ -17,6 +17,17 @@ export interface Moment {
   family: Family
 }
 
+export const middle = (list: readonly number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0
+/** Far above the usual start, so most likely a resumed session. */
+export const OUT = 2.2
+/** A round number at or above the largest usual start, and the steps up to it. */
+export function scaleFor(max: number): number[] {
+  const rough = max / 3
+  const unit = 10 ** Math.floor(Math.log10(Math.max(1, rough)))
+  const step = [1, 2, 2.5, 5, 10].map((x) => x * unit).find((x) => x >= rough)!
+  return [3, 2, 1, 0].map((x) => x * step)
+}
+
 export const dayOf = (t: number) => new Date(t * 1000).setHours(0, 0, 0, 0) / 1000
 export const familyOfKind = (kind: string): Family => (kind === 'connector' || kind === 'mcp' ? 'tools' : kind === 'skill' || kind === 'agent' ? 'skills' : kind === 'hook' ? 'hooks' : 'rules')
 
@@ -71,8 +82,42 @@ export function momentsOf(lanes: { id: string; days: Day[] }[], things: Seen[], 
   return [...out.values()].sort((a, b) => b.at - a.at)
 }
 
-/** What was on at the end of a day: the last day with sessions until then. */
-export const dayAt = (days: Day[], day: number): Day | undefined => days.findLast((d) => d.day <= day)
+/** A day on the line of one project on which something changed. */
+export interface Stop {
+  day: number
+  /** Its last usual start, and the last one known before that day. */
+  size: number | null
+  before: number | null
+  /** The day of that one. */
+  since: number | null
+  came: number[]
+  gone: number[]
+  /** What is gone is missing only in the newest sessions so far. */
+  unsure: boolean
+  /** The first day known: all it loaded counts as come. */
+  first: boolean
+  /** Sessions between this stop and the older one, in which nothing changed. */
+  quiet: number
+}
+/** Newest first. `keep` are days that stay on the line even if nothing came or went. */
+export function stopsOf(lane: Lane, keep: ReadonlySet<number>, jump = 1000): Stop[] {
+  const days = daysOf(lane)
+  const usual = middle(lane.sessions.map((s) => s[1])) * OUT
+  const [size, held] = [new Map<number, number>(), new Map<number, number>()]
+  for (const [at, n] of lane.sessions) { const d = dayOf(at); held.set(d, (held.get(d) ?? 0) + 1); if (n <= usual) size.set(d, n) }
+  const steps = stepsOf(lane.id, days)
+  const out: Stop[] = []
+  let [before, since, quiet]: [number | null, number | null, number] = [null, null, 0]
+  for (const day of [...new Set([...days.map((d) => d.day), ...keep])].sort((a, b) => a - b)) {
+    const mine = steps.filter((s) => dayOf(s.at) === day)
+    const first = day === days[0]?.day
+    const now = size.get(day) ?? null
+    const stop: Stop = { day, size: now, before, since, came: first ? [...days[0]!.on] : mine.filter((s) => s.on).map((s) => s.thing), gone: mine.filter((s) => !s.on).map((s) => s.thing), unsure: mine.some((s) => s.unsure), first, quiet }
+    if (first || mine.length || keep.has(day) || day === days.at(-1)?.day || (now !== null && before !== null && Math.abs(now - before) >= jump)) { out.push(stop); quiet = 0 } else quiet += held.get(day) ?? 0
+    if (now !== null) { before = now; since = day }
+  }
+  return out.reverse()
+}
 
 /** One line of the picture: from when to when a thing was on. */
 export function stretches(days: Day[], thing: number): { from: number; to: number; on: boolean }[] {

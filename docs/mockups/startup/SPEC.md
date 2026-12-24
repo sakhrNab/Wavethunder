@@ -1,31 +1,89 @@
-# Startup screen: three mockups
+# Version D, second design
 
-Each look is its own branch and replaces only `ui/src/Startup.tsx`, its own stylesheet and the colour
-tokens. Engine, model, frame and controls are shared. Real data only; there is no fixtures file.
+Ambition: **transform**. Same branch, `mockup-startup-d-1226`. The first D is commit `f1a2656`.
+Real data only, no fixtures file. Older notes: [RESEARCH.md](RESEARCH.md), [NEEDS-BACKEND.md](NEEDS-BACKEND.md).
 
-| Branch | Hero | How it is laid out |
+## What it is
+
+One window with one list of places on the left and one thing to look at on the right. The left side has two
+parts: **this project** (Overview, then every kind of thing it loads, each with its count) and **every project**
+(the board and the timeline). Whatever is picked fills the rest of the window from top to bottom. The Overview is
+a night sky: the start total stands top left, and one bolt falls from the top right and splits until every branch
+lands on the group it stands for. A branch is as thick as the tokens behind it. Bright branches can be changed,
+the grey one cannot.
+
+| Page | Its question | Its one big thing |
 |---|---|---|
-| `mockup-startup-a-1226` The Strike | A bolt falls through the layers and lands on the project | Vertical: sky above, project below |
-| `mockup-startup-b-1226` The Wave | One session as a tide: the startup crest, then what hooks add | Horizontal: time runs left to right, a mixer underneath |
-| `mockup-startup-c-1226` The Grid | A breaker board of sources by projects | Matrix: all projects at once |
+| Overview | What does a session load before I type, and what can I cut? | The branching bolt, thickness is tokens |
+| Each kind | What does this kind cost here, and which of it is worth it? | The answer as headline under its own branch of the bolt, a bar of weight for every item, the picked one open beside it |
+| Sessions | Does the start grow? | Start size of each session, on a scale the normal ones share |
+| All projects | Where do projects differ, and where is the weight? | A board of lights, brighter is heavier, dark is off |
+| Timeline | What changed, when, and how do I turn it back? | One line from now into the past, as thick as the start was large. Every stop is a day with its plus and minus lines open |
 
-## Every version must show
+References for the shapes: photographs of forked lightning with the arithmetic of a flow diagram (Overview), a
+mail program (kinds), city lights at night (board), a river seen from above with the history of a repository beside it (timeline).
 
-1. One sentence: the startup total, and how much of it has no use found.
-2. Global, This project and Fixed, told apart by word and position as well as colour.
-3. Every source: name, size, use, switch. Fixed parts are shown and locked.
-4. For global sources: On everywhere, Only here, Off here.
-5. Hooks at startup, and hooks that repeat, with their cost each time and over a session.
-6. The new total before a switch is flipped, and after.
-7. One main action: switch off the connectors with no use found here.
+## Rules
 
-## Look
+1. **Yellow is what you control**: the main action and what you changed. The bolt is pale light. A
+   switch that is simply on is pale, so a page with a hundred switches stays calm and an exception stands out.
+2. **A mark means one thing.** Thickness and brightness mean tokens. Orange means no use found. Colour means the
+   kind. No striped bars, no decoration that looks like data.
+3. **Global or only here** is always said in words, as a heading or a column.
+4. **A name opens it, a switch changes it.** Everywhere, on every page.
+5. One number is said once per page.
+6. One big thing per page. Headline 38px, body 15px, nothing under 13px. No cut-off names, no empty half.
+7. Every control comes from `ui/src/ui/controls.tsx`. No native control, no look of its own on a page.
+8. Motion plays once, under two seconds, and shows what changed. Reduced motion shows the end.
+9. Designed for 1494 by 797, then 1385 by 780, 1177 by 710 and 1900 by 1000.
 
-- One hero. Headline 38px, body 15px, nothing below 12px. No cut-off text, no dead areas.
-- Size is always a printed number plus a bar from a shared baseline. Thickness, glow and area only decorate.
-- At most five category colours. Text contrast 4.5:1, meaningful marks 3:1.
-- Motion plays once, under five seconds, and rests. Reduced motion shows the final frame.
-- Design for 1385 by 780 first, then 1177 by 710. The page may scroll below that.
-- Controls come from `ui/src/ui/controls.tsx` only.
+10. **Every change is told in red and green, on every page**: `−` was there, `+` is there now, the sign as well as the
+    colour. The person must see at a glance what was added or taken away, and turn back exactly that, without having
+    to remember what they did. One component draws it (`ui/diff.tsx`). These two colours are used for nothing else.
+11. **A change never stands without its way back.** Undo while things are as the line says, Redo once it was turned
+    around, or the reason why there is no switch. A step that reaches over several versions, and every Undo and Redo
+    in the side, shows its lines before it is pressed.
 
-Reasons and sources: [RESEARCH.md](RESEARCH.md). Missing parts: [NEEDS-BACKEND.md](NEEDS-BACKEND.md).
+| Where a change appears | Its lines | Its way back |
+|---|---|---|
+| Choices that wait | was, will be, for each | Forget one, a place, or all |
+| Timeline, each day | came on, went off, with tokens | Undo or Redo for a line or the whole day |
+| Own versions (Timeline, open item) | setting or text before and after | Undo, Redo, Use this version, Go back to here |
+| Open item, tab Changes | what waits, own versions, when the logs saw it | the same |
+| Text not saved yet | lines with their numbers | Discard |
+| A session, and the Overview | against the session before | Undo or Redo for a line or all |
+| All projects | the light turns red or green | press it again |
+| Set here, on each kind | in global, here | the switch |
+| Undo, Redo, going back | everything it will change, before it is pressed | the opposite button |
+
+## What must keep working
+
+Pick a project. See the start total, what is fixed and what the log does not list. Switch one thing, a whole
+group, or a thing in every project. Preview a total before switching. Switch off connectors with no use found.
+Global and own state for each item, "set here" and back to default. Four ways to load a skill. Edit a text, keep
+unsaved text, notice a change made elsewhere. Versions, undo, redo, undo only one, go to a version, go back to
+before Wavethunder. Reset one project, all, global. Filters and search. Choices wait until Apply, can be reviewed
+and forgotten. Free and Team. Scan again. Loading, empty and error screens. Keyboard and screen reader names.
+
+## The three shapes considered
+
+1. **Forked bolt over landing columns** (one object). Chosen: a flow diagram already is a lightning bolt, so the
+   brand picture carries exact sizes and explains the total without a legend.
+2. **Itemised bill** (one long list, like a till receipt). Honest and quick to read, but 250 lines long, and the
+   part that cannot be changed would be the biggest line on every page.
+3. **Mixing desk** (one channel strip for each kind). Good for switching, poor for reading: a fader suggests an
+   amount can be set, and Claude Code only has on and off.
+
+## What was wrong before, and must not come back
+
+- Two competing big things on the Overview, the total said three times, and the biggest part, 37k that cannot be
+  changed, missing from the picture.
+- Striped bars nobody could read.
+- Ten controls of equal weight in one row, and a second menu inside Setup.
+- Hundreds of yellow switches, so yellow meant nothing.
+- Empty space between a name and its number, and an empty Global column beside things that only exist here.
+- One resumed session of 919k flattening every other session to a stub.
+- Half the Timeline empty, and a large card for "before Wavethunder".
+- A timeline that told one story three times (chart, list, panel) under thirteen filter buttons.
+- An empty page after a filter, without saying why. One session is a story too: it shows what it loaded.
+- Two pages with different numbers for the same thing, and a headline that did not match the line under it.

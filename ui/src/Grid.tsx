@@ -1,74 +1,54 @@
-/** All projects: a breaker board. Every source is a line, every project a district it feeds. */
-import { Fragment, useEffect, useMemo, useState } from 'react'
+/** All projects: a board of lights. Every line is a thing that loads, every column a project. The brighter a
+ *  light, the more tokens; pressing it switches that thing in that project. */
+import { Fragment, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, SCOPE_LABEL, type Drafts, type Project, type Source, flip, isOn, k, live as liveTokens, noSwitch, plural, sourcesOf, startupSources, sum, targetOf, totals } from './model'
-import { Button, Icon, Locked, Mini, Switch } from './ui/controls'
-import { PreviewLine, ScopeBar, SourceList, UnusedAction, hookText, useLever } from './ui/parts'
+import { FAMILY_LABEL, type Drafts, type Family, type Kinds, type Project, SCOPE_LABEL, type Source, flip, isOn, k, live as liveTokens, noSwitch, plural, startupSources, sum, targetOf, totals } from './model'
+import { Button, Icon, type IconName, Locked, Name, Segmented, Switch } from './ui/controls'
+import { short, unusedTool, useLever } from './ui/parts'
 import './grid.css'
 
-const WIDE = '(min-width: 1240px)'
-function useColumns(): number {
-  const [wide, setWide] = useState(() => matchMedia(WIDE).matches)
-  useEffect(() => {
-    const m = matchMedia(WIDE)
-    const change = () => setWide(m.matches)
-    m.addEventListener('change', change)
-    return () => m.removeEventListener('change', change)
-  }, [])
-  return wide ? 7 : 5
-}
-/** Kinds that each project has its own copy of share one line. */
-const MEMORY = 'own:memory'
-const OTHER = 'own:other'
-interface Line { id: string; name: string; note: string; family: Source['family']; at: (p: Project) => Source[] }
+const FAMILIES: Family[] = ['tools', 'skills', 'rules', 'hooks', 'core']
+const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
+interface Line { id: string; name: string; note: string; family: Family; /** The list behind a line that stands for several things. */ list: Kinds; at: (p: Project) => Source[] }
 
 const isMemory = (s: Source) => s.items[0]?.kind === 'memory'
+const listOf = (s: Source): Kinds => (s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds) ?? 'skill')
+const OWN: [Family, string, Kinds][] = [['tools', 'Own MCP servers', 'mcp'], ['skills', 'Own skills and subagents', 'skill'], ['rules', 'Own instructions', 'instructions'], ['hooks', 'Own hooks', 'hook']]
 
-const short = (s: Source) => (s.family === 'rules' ? s.name.split('/').at(-1)! : s.name)
-
-/** Largest draw in the chosen project first, then the largest anywhere. */
-function linesOf(ps: Project[], here: Project): Line[] {
+/** Every source stands in exactly one line. Kind by kind; inside a kind the largest in the chosen project first, then the largest anywhere. */
+export function linesOf(ps: Project[], here: Project): Line[] {
   const weight = new Map<string, { s: Source; total: number }>()
-  for (const p of ps) {
-    for (const s of startupSources(p)) {
-      if (s.scope !== 'global') continue
-      const w = weight.get(s.id) ?? { s, total: 0 }
-      w.total += s.tokens
-      weight.set(s.id, w)
-    }
+  for (const p of ps) for (const s of startupSources(p)) {
+    if (s.scope !== 'global') continue
+    const w = weight.get(s.id) ?? { s, total: 0 }
+    w.total += s.tokens
+    weight.set(s.id, w)
   }
   const draw = (id: string) => startupSources(here).find((s) => s.id === id)?.tokens ?? 0
-  const global = [...weight.values()].sort((a, b) => draw(b.s.id) - draw(a.s.id) || b.total - a.total).map(({ s }): Line => ({
-    id: s.id, name: short(s), note: 'Global', family: s.family,
-    at: (p) => startupSources(p).filter((x) => x.id === s.id),
-  }))
-  const own = (memory: boolean) => (p: Project) => startupSources(p).filter((s) => s.scope === 'project' && isMemory(s) === memory)
-  return [
-    ...global,
-    { id: MEMORY, name: 'Memory', note: 'Own copy', family: 'rules', at: own(true) },
-    { id: OTHER, name: 'Project files, skills and MCP', note: 'Own copy', family: 'skills', at: own(false) },
-    { id: 'fixed', name: FAMILY_LABEL.core, note: 'In every project', family: 'core', at: (p) => startupSources(p).filter((s) => s.scope === 'fixed') },
-    { id: 'rest', name: SCOPE_LABEL.rest, note: 'Measured, not in the log', family: 'core', at: (p) => startupSources(p).filter((s) => s.scope === 'rest') },
+  const all = [
+    ...[...weight.values()].sort((a, b) => draw(b.s.id) - draw(a.s.id) || b.total - a.total).map(({ s }): Line => ({ id: s.id, name: short(s), note: '', family: s.family, list: listOf(s), at: (p) => startupSources(p).filter((x) => x.id === s.id) })),
+    { id: 'own:memory', name: 'Memory', note: '', family: 'rules' as const, list: 'memory' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'project' && isMemory(s)) },
+    ...OWN.map(([family, name, list]): Line => ({ id: `own:${family}`, name, note: '', family, list, at: (p) => startupSources(p).filter((s) => s.scope === 'project' && s.family === family && !isMemory(s) && !weight.has(s.id)) })),
+    { id: 'rest', name: SCOPE_LABEL.rest, note: 'Measured, without a name', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'rest') },
+    { id: 'fixed', name: 'Listed in the log', note: 'Its own tools and helpers', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'fixed') },
   ]
+  return all.filter((l) => ps.some((p) => l.at(p).length > 0))
 }
 
-const idleTool = (ss: Source[]) => ss.length > 0 && ss.every((s) => s.family === 'tools' && s.used === 0 && !noSwitch(s))
+const idleTool = (ss: Source[]) => ss.length > 0 && ss.every(unusedTool)
+const STEPS = [150, 500, 1000, 2000, 4000, 8000]
+/** Which of seven steps of light a size gets. */
+export const light = (n: number) => { const i = STEPS.findIndex((x) => n < x); return i < 0 ? STEPS.length : i }
 
-export function Grid(props: ScreenProps) {
-  const { project, projects, names, drafts, select, open, target } = props
+export function Grid(props: ScreenProps & { visit: (id: string) => void }) {
+  const { project, projects, names, drafts, visit, open, deeper, target } = props
   const lever = useLever(props)
-  const columns = useColumns()
-  const [page, setPage] = useState(0)
-  const [picked, setPicked] = useState('')
   const [asking, setAsking] = useState('')
+  const [order, setOrder] = useState<'new' | 'large'>('new')
+  const [only, setOnly] = useState<Family | 'all'>('all')
   const lines = useMemo(() => linesOf(projects, project), [projects, project])
-  const ranked = useMemo(() => [...projects].sort((a, b) => b.last_used - a.last_used), [projects])
-  const pages = Math.ceil((ranked.length - 1) / (columns - 1))
-  // The chosen project is always the first district, so the headline and the board agree.
-  const shown = [project, ...ranked.filter((p) => p.id !== project.id).slice(page * (columns - 1), (page + 1) * (columns - 1))]
-  const line = lines.find((l) => l.id === picked)
-  const detail = line ? line.at(project) : lever.unused.length ? lever.unused : startupSources(project)
-  const repeat = sourcesOf(project).filter((s) => s.when !== 'startup')
+  // The chosen project is always the first column, so it can be compared with any other.
+  const columns = useMemo(() => [project, ...projects.filter((p) => p.id !== project.id).sort((a, b) => (order === 'new' ? b.last_used - a.last_used : b.start_tokens - a.start_tokens))], [projects, project, order])
 
   /** Every live copy of a line, by project. */
   const feeds = (l: Line) => projects.map((p) => ({ p, ss: l.at(p) })).filter((x) => x.ss.length > 0)
@@ -78,99 +58,89 @@ export function Grid(props: ScreenProps) {
 
   const each = projects.reduce((n, p) => n + totals(p, drafts).after, 0) / projects.length
   const cost = (l: Line) => feeds(l).reduce((n, { p, ss }) => n + ss.reduce((m, s) => m + (noSwitch(s) ? 0 : liveTokens(s, p, drafts)), 0), 0)
-  const biggest = [...lines].sort((a, b) => cost(b) - cost(a))[0]!
+  const biggest = [...lines].filter((l) => l.family !== 'core').sort((a, b) => cost(b) - cost(a))[0]
 
   return (
-    <main className="grid-look">
-      <header className="tell">
+    <main className="board-page">
+      <header>
         <div>
-          <h1>{plural(projects.length, 'project')}, about <em>{k(each)} tokens</em> each before you type</h1>
-          <p className="lead">Most of what you can switch off is {biggest.name.replace('Your', 'your')}: {k(cost(biggest))} over {plural(feeds(biggest).length, 'project')}.</p>
+          <h1>{projects.length === 1 ? `One project starts at ${k(each)} tokens` : `${projects.length} projects start at about ${k(each)} tokens each`}</h1>
+          {biggest && cost(biggest) > 0 && <p className="lead">Press a light to switch it in that project. Most of what you can switch off is {biggest.name.replace('Your', 'your')}: {k(cost(biggest))} over {plural(feeds(biggest).length, 'project')}.</p>}
         </div>
-        <UnusedAction lever={lever} project={project} />
+        <div className="board-tools">
+          <Segmented label="Kind" value={only} options={[{ value: 'all', label: 'All kinds' }, { value: 'tools', label: 'Connectors' }, { value: 'skills', label: 'Skills' }, { value: 'rules', label: 'Instructions' }, { value: 'hooks', label: 'Hooks' }]} onChange={setOnly} />
+          <Segmented label="Order of projects" value={order} options={[{ value: 'new', label: 'Newest first' }, { value: 'large', label: 'Largest first' }]} onChange={setOrder} />
+          <p className="board-key">
+            <span className="ramp"><small>Few tokens</small>{[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i} className={`h${i}`} />)}<small>Many</small></span>
+            <span><i className="lamp dark" />Off</span><span><i className="lamp h2 idle" />No use found</span><span><Icon name="lock" size={14} />No switch</span><span>Empty: not loaded there</span>
+          </p>
+        </div>
       </header>
 
-      <div className="board-wrap">
-        <div className="board" style={{ gridTemplateColumns: `250px repeat(${shown.length}, minmax(0, 1fr))` }}>
-          <div className="corner">
-            <span>These switches set all {projects.length}, one by one</span>
-            <Button icon="left" label="Newer projects" disabled={page === 0} onClick={() => setPage(page - 1)} />
-            <Button icon="right" label="Older projects" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} />
-          </div>
-          {shown.map((p) => {
-            const t = totals(p, lever.ghost ?? drafts)
-            const changed = t.after !== totals(p, drafts).after
+      <div className="board-wrap"><div className="board-scroll scroll">
+        <div className="board" style={{ gridTemplateColumns: `300px repeat(${columns.length}, 96px)` }}>
+          <div className="corner"><span>{projects.length > 8 ? `${projects.length} projects, scroll sideways` : plural(projects.length, 'project')}</span></div>
+          {columns.map((p) => {
+            const t = totals(p, lever.ghost ?? drafts).after
             return (
-              <button key={p.id} type="button" className={`district${p.id === project.id ? ' here' : ''}`} aria-pressed={p.id === project.id} onClick={() => { select(p.id); setPage(0) }}>
-                <span>{names.get(p.id)}</span><b className={changed ? 'would' : ''}>{k(t.after)}</b>
+              <button key={p.id} type="button" className={`town${p.id === project.id ? ' here' : ''}`} aria-label={`Open ${names.get(p.id)}, ${k(t)}`} onClick={() => visit(p.id)}>
+                <span><Name>{names.get(p.id)!}</Name></span><b className={t !== totals(p, {}).after ? 'yours' : ''}>{k(t)}</b>
               </button>
             )
           })}
-          {lines.map((l) => {
-            const all = feeds(l)
-            const anyOn = all.some(({ p, ss }) => ss.some((s) => isOn(s, p, drafts)))
-            const fixed = l.family === 'core' || all.every(({ ss }) => ss.every(noSwitch))
-            const live = all.filter(({ p, ss }) => ss.some((s) => isOn(s, p, drafts))).length
-            // The chosen project first, else the newest one that has it.
-            const from = all.find((x) => x.p.id === project.id) ?? all[0]
-            const one = l.family !== 'core' && from && from.ss.length === 1 && (from.ss[0]!.items.length === 1 || from.ss[0]!.id.startsWith('plugin:')) ? from.ss[0]!.items[0] : undefined
-            const show = () => {
-              if (!one) return setPicked(picked === l.id ? '' : l.id)
-              if (from!.p.id !== project.id) { select(from!.p.id); setPage(0) }
-              open(targetOf(one))
-            }
-            const marked = one ? target !== null && target.name === targetOf(one).name && target.kind === targetOf(one).kind : picked === l.id
-            return (
-              <Fragment key={l.id}>
-                <div className={`feeder ${l.family}${marked ? ' picked' : ''}`}>
-                  <button type="button" className="feeder-name" aria-pressed={marked} aria-label={one ? `Edit ${l.name}` : `Show ${l.name}`} onClick={show}><b>{l.name}<Icon name={one ? 'edit' : 'right'} size={13} /></b><small>{l.family === 'core' ? l.note : `On in ${live} of ${plural(all.length, 'project')}`}</small></button>
-                  {fixed ? <Locked label={l.family === 'core' ? 'Fixed' : 'No switch'} /> : <Switch on={anyOn} label={`${l.name} in all ${all.length} projects`} onChange={(v) => (all.length > 1 && !v ? setAsking(l.id) : lever.apply(setLine(l, v)))} onPreview={(s) => lever.preview(s ? setLine(l, !anyOn) : null)} />}
-                </div>
-                {asking === l.id ? (
-                  <div className="ask" role="alertdialog" aria-label={`Switch ${l.name} off everywhere?`}>
-                    <span>Switch {l.name} off in all {plural(all.length, 'project')}? {k(sum(all.flatMap((x) => x.ss)))} fewer tokens across their starts. Each project gets its own setting.</span>
-                    <Button variant="primary" onClick={() => { lever.apply(setLine(l, false)); setAsking('') }}>Switch off in all {all.length}</Button>
-                    <Button onClick={() => setAsking('')}>Keep it on</Button>
-                  </div>
-                ) : shown.map((p) => {
-                  const ss = l.at(p)
-                  const here = p.id === project.id ? ' here' : ''
-                  if (ss.length === 0) return <span key={p.id} className={`cell none${here}`} aria-label={`${l.name} does not load in ${names.get(p.id)}`} />
-                  const on = ss.some((s) => isOn(s, p, drafts))
-                  const idle = idleTool(ss)
-                  const tokens = on ? ss.reduce((n, s) => n + liveTokens(s, p, drafts), 0) : sum(ss)
-                  const body = <>{fixed ? <Icon name="lock" size={14} /> : <Mini on={on} />}<span className="cell-size">{k(tokens)}</span></>
-                  if (fixed) return <span key={p.id} className={`cell ${l.family} fixed${here}`}>{body}</span>
+          {FAMILIES.filter((f) => only === 'all' || f === only).map((family) => {
+            const of = lines.filter((l) => l.family === family)
+            return of.length > 0 && (
+              <Fragment key={family}>
+                <h2 className={`street ${family}`}><Icon name={ICON[family]} size={18} />{FAMILY_LABEL[family]}</h2>
+                {columns.map((p) => { const n = of.reduce((m, l) => m + l.at(p).reduce((x, s) => x + liveTokens(s, p, lever.ghost ?? drafts), 0), 0); return <span key={p.id} className="street-sum">{n > 0 && k(n)}</span> })}
+                {of.map((l) => {
+                  const all = feeds(l)
+                  const fixed = l.family === 'core' || all.every(({ ss }) => ss.every(noSwitch))
+                  const lit = all.filter(({ p, ss }) => ss.some((s) => isOn(s, p, drafts))).length
+                  // The chosen project first, else the newest one that has it.
+                  const from = all.find((x) => x.p.id === project.id) ?? all[0]!
+                  const one = !l.id.startsWith('own:') && from.ss.length === 1 && (from.ss[0]!.items.length === 1 || from.ss[0]!.id.startsWith('plugin:')) ? from.ss[0]!.items[0] : undefined
+                  const show = () => { if (!one) return deeper(l.list); if (from.p.id !== project.id) props.select(from.p.id); open(targetOf(one)) }
+                  const marked = !!one && target !== null && target.name === targetOf(one).name && target.kind === targetOf(one).kind
                   return (
-                    <button key={p.id} type="button" role="switch" aria-checked={on} aria-label={`${l.name} in ${names.get(p.id)}, ${k(tokens)}${idle ? ', no use found' : ''}`}
-                      className={`cell ${l.family}${on ? (idle ? ' idle' : ' live') : ' cut'}${here}`} onClick={() => lever.apply(setCell(p, ss, !on))}
-                      onPointerEnter={() => lever.preview(setCell(p, ss, !on))} onFocus={() => lever.preview(setCell(p, ss, !on))} onBlur={() => lever.preview(null)} onPointerLeave={() => lever.preview(null)}>
-                      {body}
-                    </button>
+                    <Fragment key={l.id}>
+                      <div className={`source${marked ? ' picked' : ''}`}>
+                        {l.family === 'core' ? <span className="source-name"><b>{l.name}</b><small>{l.note}</small></span>
+                          : <button type="button" className="source-name" aria-label={one ? `Open ${l.name}` : `See the list of ${l.name}`} onClick={show}><b><Name>{l.name}</Name></b><small>Loads in {plural(all.length, 'project')}, {lit === all.length ? 'on in all' : lit === 0 ? 'off in all' : `on in ${lit}`}</small></button>}
+                        {fixed ? <Locked label={l.family === 'core' ? 'Fixed' : 'No switch'} /> : <Switch bare on={lit > 0} mixed={lit > 0 && lit < all.length} label={`${l.name} in all ${all.length} projects`} onChange={(v) => (all.length > 1 && !v ? setAsking(l.id) : lever.apply(setLine(l, v)))} onPreview={(s) => lever.preview(s ? setLine(l, lit === 0) : null)} />}
+                      </div>
+                      {asking === l.id ? (
+                        <div className="ask" role="alertdialog" aria-label={`Switch ${l.name} off everywhere?`}>
+                          <span>Switch {l.name} off in all {plural(all.length, 'project')}? {k(sum(all.flatMap((x) => x.ss)))} fewer tokens over their starts.</span>
+                          <Button onClick={() => { lever.apply(setLine(l, false)); setAsking('') }}>Switch off in all {all.length}</Button>
+                          {lit < all.length && <Button onClick={() => { lever.apply(setLine(l, true)); setAsking('') }}>Switch on in all</Button>}
+                          <Button variant="bare" onClick={() => setAsking('')}>Cancel</Button>
+                        </div>
+                      ) : columns.map((p) => {
+                        const ss = l.at(p)
+                        if (ss.length === 0) return <span key={p.id} className="lamp-cell" aria-label={`${l.name} does not load in ${names.get(p.id)}`} />
+                        const on = ss.some((s) => isOn(s, p, drafts))
+                        const tokens = on ? ss.reduce((n, s) => n + liveTokens(s, p, drafts), 0) : sum(ss)
+                        if (fixed) return <span key={p.id} className="lamp-cell fixed">{k(tokens)}</span>
+                        const idle = idleTool(ss)
+                        const was = ss.some((s) => isOn(s, p, {}))
+                        const point = (yes: boolean) => () => lever.preview(yes ? setCell(p, ss, !on) : null)
+                        return (
+                          <span key={p.id} className="lamp-cell">
+                            <button type="button" role="switch" aria-checked={on} aria-label={`${l.name} in ${names.get(p.id)}, ${k(tokens)}${idle ? ', no use found' : ''}`} className={`lamp ${on ? `h${light(tokens)}${idle ? ' idle' : ''}` : 'dark'}${on === was ? '' : on ? ' came' : ' went'}`}
+                              onClick={() => lever.apply(setCell(p, ss, !on))} onPointerEnter={point(true)} onFocus={point(true)} onBlur={point(false)} onPointerLeave={point(false)}>{k(tokens)}</button>
+                          </span>
+                        )
+                      })}
+                    </Fragment>
                   )
                 })}
               </Fragment>
             )
           })}
         </div>
-      </div>
-
-      <aside className="panel">
-        <ScopeBar lever={lever} />
-        <PreviewLine lever={lever} />
-        <div className="legend"><span><Mini on />On, and its tokens</span><span><Mini on={false} />Off</span><span className="k-idle">Orange: no use found</span><span>Empty: does not load</span></div>
-        <div className="inside">
-          <h2>{line ? `${line.name}, here` : lever.unused.length ? 'No use found here' : 'Everything here'}</h2>
-          {detail.length > 0 ? <SourceList key={line?.id ?? 'idle'} sources={detail} project={project} lever={lever} /> : <p className="lead">This does not load in {names.get(project.id)}.</p>}
-          {repeat.length > 0 && (
-            <>
-              <h2>Hooks after the start</h2>
-              <p className="lead">{hookText(project)}.</p>
-              <SourceList sources={repeat} project={project} lever={lever} />
-            </>
-          )}
-        </div>
-      </aside>
+      </div></div>
     </main>
   )
 }

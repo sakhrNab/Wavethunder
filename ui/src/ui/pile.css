@@ -1,0 +1,9 @@
+/* Hook text piling up over one session. */
+.pile { position: relative; margin: 26px 0 0; padding-left: 52px; }
+.pile-scale span { position: absolute; left: 0; width: 42px; margin-top: -10px; font-size: 13px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+.pile-plot { position: relative; }
+.pile svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pile .grid-line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pile-area { fill: var(--c); opacity: .28; }
+.pile-edge { fill: none; stroke: #a08ff0; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.pile figcaption { display: flex; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--line-strong); font-size: 13px; color: var(--soft); }

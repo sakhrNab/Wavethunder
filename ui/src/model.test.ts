@@ -120,6 +120,6 @@ test('a switch keeps what another project sets for it, even when that project di
 })
 
 test('a comparison shows only the lines that differ', () => {
-  expect(lines('a\nb\nc\nd\ne', 'a\nb\nX\nd\ne').map((l) => `${l.kind}:${l.text}`)).toEqual(['cut:1 line the same', 'same:b', 'gone:c', 'new:X', 'same:d', 'cut:1 line the same'])
+  expect(lines('a\nb\nc\nd\ne', 'a\nb\nX\nd\ne').map((l) => `${l.kind}:${l.text}`)).toEqual(['same:a', 'same:b', 'gone:c', 'new:X', 'same:d', 'same:e'])
   expect(lines('a', 'a\na').filter((l) => l.kind === 'new')).toHaveLength(1)
 })

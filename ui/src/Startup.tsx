@@ -1,174 +1,202 @@
-/** A, The Strike: a bolt falls through everything that loads and lands on the project. */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+/** Overview: one bolt splits until every branch lands on the group it stands for. A branch is as thick as
+ *  the tokens behind it. Bright branches can be changed; the dark one is Claude Code itself. */
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, type Layer, type Project, SCOPE_LABEL, hookLevels, k, layersOf, locked, noSwitch, repeatingHooks } from './model'
-import { Locked, Switch } from './ui/controls'
-import { type Lever, PreviewLine, ScopeBar, SourceList, UnusedAction, hookCost, hookText, unusedText, useLever } from './ui/parts'
+import { Against } from './Against'
+import { body, strike, thick } from './bolt'
+import { Cut, unusedIn } from './Cut'
+import { FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, type Source, k, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf } from './model'
+import { Button, Icon, type IconName, Name, Switch } from './ui/controls'
+import { Pile } from './ui/pile'
+import { ENOUGH, type Lever, hookCost, hookText, short, unusedTool, useLever } from './ui/parts'
 import './strike.css'
 
-const GROUND = 190
-const BOLT = 312 // centre of the lane the bolt falls through
-const BASE = 78 // the ground line, measured from the bottom
-/** Decoration: the bolt widens by what each layer adds. The bars beside it carry the exact size. */
-function boltPath(x: number, rowH: number, widths: readonly number[], grow = 0): string {
-  const last = widths.length - 1
-  // One slanted shard per layer, all drawn in the same direction so overlaps never leave holes.
-  const lean = (i: number) => 18 + ((i * 29) % 19)
-  const shift = (i: number) => ((i * 41) % 23) - 11
-  const shards = widths.map((width, i) => {
-    const w = width + grow
-    const top = i === 0 ? -30 : i * rowH - rowH * 0.1
-    const bottom = i === last ? (i + 1) * rowH + GROUND - BASE : (i + 1) * rowH + 4
-    const a = x + lean(i) + shift(i)
-    const b = x - lean(i) + shift(i)
-    const foot = i === last ? 0.12 : 0.5
-    return `M${a - w * 0.4} ${top}L${a + w * 0.75} ${top - w * 0.3}L${b + w * foot} ${bottom}L${b - w * foot} ${bottom - (i === last ? 0 : w * 0.25)}Z`
-  })
-  const joints = widths.slice(1).map((width, i) => {
-    const w = width + grow
-    const from = x - lean(i) + shift(i)
-    const to = x + lean(i + 1) + shift(i + 1)
-    const y = (i + 1) * rowH
-    return `M${from - w * 0.5} ${y + 4 - w * 0.25}L${from} ${y - w * 0.9}L${to + w * 0.75} ${y - rowH * 0.1 - w * 0.3}L${to} ${y + w * 0.6}L${from + w * 0.5} ${y + 4}Z`
-  })
-  return [...shards, ...joints].join('')
-}
+const HERO = 356
+/** From the thinnest branch to the thickest, so the bolt runs out into a hair and the words stay clear of it. */
+const ORDER: Family[] = ['hooks', 'rules', 'skills', 'tools', 'core']
+const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
+/** The page that lists a source's parts one by one. */
+const kindOf = (s: Source): Kinds => (s.id.startsWith('plugin:') ? 'plugin' : s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds))
 
-/** Decoration: thin side branches that fade into the clouds. */
-function sparks(x: number, rowH: number, rows: number): string {
-  return Array.from({ length: rows }, (_, i) => {
-    const side = i % 2 ? 1 : -1
-    const y = (i + 0.35) * rowH
-    // Short, and between the rows, so they never cross a label or a bar.
-    return `M${x} ${y + rowH * 0.42}l${side * 26} ${rowH * 0.08}l${side * 7} ${rowH * 0.07}l${side * 20} ${rowH * 0.08}`
-  }).join('')
-}
+/** The way itself moves too where the browser can do that. */
+const moving = (d: string) => ({ d: `path('${d}')` }) as React.CSSProperties
 
-/** A cloud bank's lower edge, the same every time for the same layer. */
-function cloudPath(w: number, h: number, seed: number): string {
-  let d = `M0 -40H${w}V${h}`
-  let x = w
-  for (let i = 0; x > 0; i++) {
-    const step = 62 + ((seed * 53 + i * 71) % 78)
-    const dip = 9 + ((seed * 31 + i * 43) % 15)
-    d += `q${-step / 2} ${dip * 2} ${-step} 0`
-    x -= step
-  }
-  return `${d}V-40Z`
-}
-
-const mix = (a: readonly number[], b: readonly number[], t: number) => `rgb(${a.map((v, i) => Math.round(v + (b[i]! - v) * t)).join(' ')})`
-const HIGH = [13, 38, 48]
-const LOW = [40, 66, 84]
-
-/** The land after the strike: hook text piles up, then falls away at each compaction. */
-function ridge(p: Project, from: number, w: number, base: number): string {
-  const l = hookLevels(p)
-  const peak = Math.max(...l, 1)
-  const at = (i: number) => from + (i / (l.length - 1)) * (w - from)
-  const y = (n: number) => (base - (n / peak) * 92).toFixed(1)
-  return `M${from} ${base}` + l.map((n, i) => (p.compactions.includes(i) && i > 0 ? `L${at(i)} ${y(l[i - 1]!)}` : '') + `L${at(i)} ${y(n)}`).join('') + `L${w} ${base}Z`
-}
-
-function Storm({ project, layers, lever, max, picked, pick, name }: { project: Project; layers: Layer[]; lever: Lever; max: number; picked: string; pick: (id: string) => void; name: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [box, setBox] = useState({ w: 0, h: 0 })
-  useLayoutEffect(() => {
-    const el = ref.current!
-    const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight })
-    measure()
-    const watch = new ResizeObserver(measure)
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [])
-  const rowH = (box.h - GROUND) / layers.length
-  const live = (l: Layer) => l.sources.reduce((n, s) => n + lever.live(s), 0)
-  const wasted = (l: Layer) => l.sources.reduce((n, s) => n + (s.family === 'tools' && s.used === 0 && !noSwitch(s) ? lever.live(s) : 0), 0)
-  const switchable = layers.reduce((n, l) => n + l.tokens, 0) || 1
-  const cost = hookCost(project)
-  let carried = 0
-  const widths = layers.map((l) => 4 + 32 * ((carried += live(l)) / switchable))
-  const x = BOLT
-  const shown = lever.next ?? lever.now
-
+interface Branch { id: Family; x: number; width: number; on: boolean }
+function Bolt({ w, clear, branches }: { w: number; clear: number; branches: Branch[] }) {
+  const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0 }
+  const bright = branches.filter((b) => b.id !== 'core')
+  const ways = strike(core, bright, clear, HERO - 20)
+  const dark = body(ways.dark, core.width, 0.55)
+  // A little wider than its share, so no seam shows between two that lie side by side.
+  const strands = bright.map((b, i) => ({ b, d: body(ways.bright[i]!, b.width && b.width + 0.8) }))
   return (
-    <div className="storm" ref={ref}>
-      {box.w > 0 && (
-        <svg className="sky" viewBox={`0 0 ${box.w} ${box.h}`} preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="horizon" x2="0" y2="1"><stop stopColor="#28425a" /><stop offset="1" stopColor="#8f9a72" /></linearGradient>
-            <filter id="glow" x="-200%" width="500%" y="-100%" height="300%"><feGaussianBlur stdDeviation="16" /></filter>
-          </defs>
-          <rect y={box.h - GROUND - 20} width={box.w} height={GROUND - BASE + 20} fill="url(#horizon)" />
-          {layers.map((l, i) => ({ l, i })).reverse().map(({ l, i }) => (
-            <path key={l.id} className={`cloud${live(l) === 0 ? ' clear' : ''}`} transform={`translate(0 ${i * rowH})`} d={cloudPath(box.w, rowH, i + 1)} fill={mix(HIGH, LOW, i / Math.max(1, layers.length - 1))} />
-          ))}
-          {cost.peak > 0 && <path className={`ridge${picked === 'after' ? ' picked' : ''}`} d={ridge(project, x + 40, box.w, box.h - BASE)} />}
-          <path className="land" d={`M0 ${box.h - BASE - 12}Q${x * 0.5} ${box.h - BASE - 26} ${x} ${box.h - BASE}H${box.w}V${box.h}H0Z`} />
-          <g className="bolt">
-            <path className="halo" filter="url(#glow)" d={boltPath(x, rowH, widths, 16)} />
-            <path className="spark" d={sparks(x, rowH, layers.length)} />
-            <path className="core-light" d={boltPath(x, rowH, widths)} />
-            <ellipse className="impact" filter="url(#glow)" cx={x - 20} cy={box.h - BASE} rx={130} ry={14} />
-          </g>
-        </svg>
-      )}
-      <ol className="layers" style={{ bottom: GROUND }}>
-        {layers.map((l, i) => {
-          const on = live(l) > 0
-          const canSwitch = l.sources.filter((s) => !noSwitch(s))
-          const anyOn = canSwitch.some((s) => lever.on(s))
-          return (
-            <li key={l.id} className={`${l.family}${picked === l.id ? ' picked' : ''}${on ? '' : ' off'}`} style={{ '--i': i } as React.CSSProperties}>
-              <button type="button" className="layer" aria-pressed={picked === l.id} onClick={() => pick(l.id)}>
-                <span className="layer-name"><small>{l.scope === 'global' ? 'From global' : 'Only here'}</small><b>{FAMILY_LABEL[l.family]}</b></span>
-                <span className="layer-bar"><i style={{ width: `${((live(l) - wasted(l)) / max) * 100}%` }} /><i className="unused-part" style={{ width: `${(wasted(l) / max) * 100}%` }} /></span>
-                <span className="layer-size">{k(live(l))}</span>
-              </button>
-              {canSwitch.length === 0 ? <Locked label="No switch" /> : <Switch on={anyOn} label={`All ${FAMILY_LABEL[l.family]}, ${SCOPE_LABEL[l.scope]}`} onChange={(v) => lever.apply(lever.flipped(canSwitch, v))} onPreview={(s) => lever.preview(s ? lever.flipped(canSwitch, !anyOn) : null)} />}
-            </li>
-          )
-        })}
-      </ol>
-      <div className="ground" style={{ height: BASE }}>
-        <p className="struck"><b>{name}</b><span>{k(shown.after)} before you type, {k(shown.byScope.fixed + shown.byScope.rest)} of it locked</span></p>
-        <button type="button" className={`aftershock hooks${picked === 'after' ? ' picked' : ''}`} aria-pressed={picked === 'after'} onClick={() => pick('after')}>
-          <b>{cost.peak > 0 ? `After you type, hooks pile up to ${k(cost.peak)} more` : 'After you type'}</b>
-          <span>{hookText(project)}</span>
-        </button>
+    <svg className="sky" width={w} height={HERO} viewBox={`0 0 ${w} ${HERO}`} aria-hidden="true">
+      <defs>
+        <radialGradient id="flash" cx={core.x / w} cy="0.08" r="0.62"><stop stopColor="#3b6474" /><stop offset=".45" stopColor="#1d3d4a" stopOpacity=".75" /><stop offset="1" stopColor="#0d2028" stopOpacity="0" /></radialGradient>
+      </defs>
+      <rect width={w} height={HERO} fill="url(#flash)" />
+      <g className="bolt">
+        <path className="dark" d={dark} />
+        {['halo', 'shine', 'lit'].map((c) => <g key={c} className={c}>{strands.map(({ b, d }) => <path key={b.id} d={d} style={moving(d)} />)}</g>)}
+      </g>
+    </svg>
+  )
+}
+
+/** One source: its name opens it, its switch changes it. A bundle opens the list it stands for. */
+function Row({ s, lever, open, deeper }: { s: Source; lever: Lever } & Pick<ScreenProps, 'open' | 'deeper'>) {
+  const on = lever.on(s)
+  const one = s.items.length === 1 || s.id.startsWith('plugin:') ? s.items[0] : undefined
+  return (
+    <li className={`load${on ? '' : ' off'}${on === lever.was(s) ? '' : on ? ' came' : ' went'}`}>
+      <button type="button" className="load-name" onClick={() => (one ? open(targetOf(one)) : deeper(kindOf(s)))}>
+        <span><Name>{short(s)}</Name></span>
+        {unusedTool(s) && <small className={on ? 'idle' : ''}>No use found</small>}
+      </button>
+      <span className="load-size">{k(on ? lever.live(s) : s.tokens)}</span>
+      {noSwitch(s) || s.family === 'hooks' ? <span className="load-lock" title={noSwitch(s) ? 'The Claude app adds this one' : 'All hooks switch together'}>{noSwitch(s) && <Icon name="lock" size={14} />}</span>
+        : <Switch bare on={on} label={`${s.name} in this project`} onChange={(v) => lever.apply(lever.flipped([s], v))} onPreview={(show) => lever.preview(show ? lever.flipped([s], !on) : null)} />}
+    </li>
+  )
+}
+
+const SHOWN = { global: 5, project: 3 }
+function Landing({ family, sources, lever, open, deeper, children }: { family: Family; sources: Source[]; lever: Lever; children?: ReactNode } & Pick<ScreenProps, 'open' | 'deeper'>) {
+  const size = (list: Source[]) => list.reduce((n, s) => n + lever.live(s), 0)
+  const total = size(sources)
+  const group = (scope: 'global' | 'project') => {
+    const all = sources.filter((s) => s.scope === scope).sort((a, b) => Number(unusedTool(b)) - Number(unusedTool(a)) || b.tokens - a.tokens)
+    if (all.length === 0) return null
+    const can = all.filter((s) => !noSwitch(s))
+    const on = can.filter((s) => lever.on(s))
+    const what = scope === 'global' ? 'From global' : 'Only here'
+    const shown = all.slice(0, SHOWN[scope])
+    return (
+      <div className="land-group">
+        <header>
+          <h3>{what}<span>{k(size(all))}</span></h3>
+          {can.length > 0 && <Switch bare on={on.length > 0} mixed={on.length > 0 && on.length < can.length} label={`All ${FAMILY_LABEL[family]}, ${what.toLowerCase()}`} onChange={(v) => lever.apply(lever.flipped(can, v))} onPreview={(s) => lever.preview(s ? lever.flipped(can, on.length === 0) : null)} />}
+        </header>
+        <ul>{shown.map((s) => <Row key={s.id} s={s} lever={lever} open={open} deeper={deeper} />)}</ul>
+        {all.length > shown.length && <Button variant="bare" icon="right" onClick={() => deeper(kindOf(all.at(-1)!))}>{all.length - shown.length} more</Button>}
       </div>
-    </div>
+    )
+  }
+  return (
+    <section className={`landing ${family}${total > 0 ? '' : ' out'}`}>
+      <span className="mark"><Icon name={ICON[family]} size={20} /></span>
+      <h2>{FAMILY_LABEL[family]}</h2>
+      <b className="landing-size">{k(total)}</b>
+      {family === 'core' ? (
+        <div className="land-group">
+          <header><h3>Cannot be changed</h3></header>
+          <dl>
+            {[...sources].sort((a, b) => b.tokens - a.tokens).map((s) => (
+              <div key={s.id}><dt>{s.scope === 'rest' ? SCOPE_LABEL.rest : 'Listed in the log'}</dt><dd>{k(s.tokens)}</dd>
+                <p>{s.scope === 'rest' ? 'What was measured minus everything the log lists: Claude Code\'s own instructions and tools, and your first message.' : 'Tools and helpers that are part of Claude Code.'}</p></div>
+            ))}
+          </dl>
+        </div>
+      ) : <>{group('global')}{group('project')}{children}</>}
+    </section>
+  )
+}
+
+function After({ project, open }: { project: Project; open: ScreenProps['open'] }) {
+  const cost = hookCost(project)
+  const hooks = repeatingHooks(project)
+  return (
+    <section className="after">
+      <header>
+        <h2>{cost.peak > 0 ? <>Then, while you work, hooks add up to {k(cost.peak)} more</> : 'While you work, hooks add nothing'}</h2>
+        <p className="lead">{hookText(project)}</p>
+      </header>
+      {cost.peak > 0 && <Pile project={project} peak={cost.peak} />}
+      {hooks.length > 0 && (
+        <ul className="repeat">
+          {hooks.slice(0, 8).map((s) => (
+            <li key={s.id}>
+              <button type="button" onClick={() => open(targetOf(s.items[0]!))}>{s.name}</button>
+              <span><b>{k(s.tokens)}</b> {s.when === 'message' ? 'each message' : 'each tool call'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
 export function Startup(props: ScreenProps) {
-  const { project, names } = props
+  const { project, open, deeper } = props
   const lever = useLever(props)
-  const all = useMemo(() => layersOf(project), [project])
-  const layers = all.filter((l) => !locked(l))
-  const max = Math.max(1, ...layers.map((l) => l.tokens))
-  const [choice, setChoice] = useState('')
-  const fallback = layers.find((l) => l.id === 'global:tools') ?? all.at(-1)!
-  const layer = all.find((l) => l.id === choice) ?? fallback
-  const after = choice === 'after'
-  const name = names.get(project.id)!
+  const [cutting, setCutting] = useState(false)
+  const latest = props.setup.data?.sessions.filter((s) => s.start_tokens !== null).reduce<Session | undefined>((a, s) => (!a || (s.started_at ?? s.file_modified) > (a.started_at ?? a.file_modified) ? s : a), undefined)
+  const unused = useMemo(() => (props.setup.data ? unusedIn(props.setup.data) : []), [props.setup.data])
+  const root = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<{ w: number; clear: number; at: number[] }>({ w: 0, clear: 0, at: [] })
+  const families = useMemo(() => {
+    const all = startupSources(project)
+    return ORDER.map((family) => ({ family, sources: all.filter((s) => (locked(s) ? 'core' : s.family) === family) })).filter((f) => f.sources.length > 0)
+  }, [project])
+  // The bolt is drawn to where the groups really stand, whatever the window does.
+  useLayoutEffect(() => {
+    const el = root.current!
+    const measure = () => setPlace({ w: el.clientWidth, clear: Math.max(...[...el.querySelectorAll<HTMLElement>('.strike-head > *')].map((x) => x.offsetLeft + x.offsetWidth)), at: [...el.querySelectorAll<HTMLElement>('.landings .mark, .cut-marks .mark')].map((m) => m.offsetLeft + m.offsetWidth / 2) })
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [families, cutting])
+
+  const shown = lever.next ?? lever.now
+  const waits = shown.after - lever.today.after
+  const fixed = shown.byScope.fixed + shown.byScope.rest
+  const branches = families.map(({ family, sources }, i): Branch => {
+    const n = sources.reduce((m, s) => m + lever.live(s), 0)
+    return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0 }
+  })
+  const list = lever.unused
+  const later = hookCost(project).peak
+  const off = lever.flipped(list, false)
+  let say: ReactNode = <>{k(shown.after - fixed)} of it is yours to change. The other {k(fixed)} is Claude Code itself.{lever.today.saved > 0 && ` You saved ${k(lever.today.saved)} since the last session.`}</>
+  const evidence = unused.length === 0 ? '' : project.use_sessions >= ENOUGH ? ` ${plural(unused.length, 'thing')} in it had no use in ${plural(project.use_sessions, 'session')}.` : ` There ${project.use_sessions === 1 ? 'is' : 'are'} only ${plural(project.use_sessions, 'session')} to go on, so check the list before you switch things off.`
+  if (waits !== 0) say = <><b className="yours">{k(Math.abs(waits))} {waits < 0 ? 'less' : 'more'}</b> than now, {lever.next ? 'if you switch this' : 'once you apply'}.{shown.unknown > 0 && ` Plus ${plural(shown.unknown, 'thing')} not measured yet.`}</>
 
   return (
-    <main className="strike">
-      <section className="story">
-        <h1><em>{k(lever.now.after)} tokens</em> before you type{lever.now.after !== lever.today.after && ', once applied'}</h1>
-        <p className="lead">{unusedText(lever, project)}</p>
-        <UnusedAction lever={lever} project={project} />
-        <ScopeBar lever={lever} />
-        <PreviewLine lever={lever} />
-        <div className="inside">
-          <h2>{after ? 'Hooks that repeat' : `${FAMILY_LABEL[layer.family]}, ${layer.scope === 'global' ? 'from global' : 'only here'}`}</h2>
-          {after && repeatingHooks(project).length === 0
-            ? <p className="lead">No hook added text after the start in the session measured.</p>
-            : <SourceList key={after ? 'after' : layer.id} sources={after ? repeatingHooks(project) : layer.sources} project={project} lever={lever} scale={after || locked(layer) ? undefined : max} />}
-        </div>
-      </section>
-      <Storm key={project.id} project={project} layers={layers} lever={lever} max={max} picked={after ? 'after' : layer.id} pick={setChoice} name={name} />
+    <main className="strike scroll">
+      <div className="strike-top" ref={root} key={project.id}>
+        {place.w > 0 && <Bolt w={place.w} clear={place.clear} branches={branches} />}
+        <header className="strike-head" style={{ height: HERO }}>
+          <h1><b>{k(shown.after)}</b> tokens before you type</h1>
+          <p className="lead" aria-live="polite">{say}{waits === 0 && evidence}</p>
+          {list.length > 0 ? (
+            <div className="strike-act">
+              <span onPointerEnter={() => lever.preview(off)} onPointerLeave={() => lever.preview(null)}>
+                <Button variant={project.use_sessions >= ENOUGH ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}, save {k(lever.unusedTokens)}</Button>
+              </span>
+              {unused.length > list.length && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See all ${unused.length} unused`}</Button>}
+            </div>
+          ) : <div className="strike-act">{unused.length > 0 && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See ${plural(unused.length, 'thing')} with no use found`}</Button>}{!cutting && <small>{lever.tools ? 'Every connector you can still switch off was used here.' : 'No connector is switched on here that this app can switch off.'}</small>}</div>}
+        </header>
+        {cutting && props.setup.data && (
+          <>
+            <div className="cut-marks" style={{ '--n': families.length } as React.CSSProperties}>{families.map(({ family, sources }) => <span key={family} className={family}><span className={`mark${sources.some((s) => lever.live(s) > 0) ? '' : ' out'}`}><Icon name={ICON[family]} size={20} /></span><b>{k(sources.reduce((n, s) => n + lever.live(s), 0))}</b></span>)}</div>
+            <Cut {...props} list={unused} setup={props.setup.data} />
+          </>
+        )}
+        {!cutting && <div className="landings" style={{ '--n': families.length } as React.CSSProperties}>
+          {families.map(({ family, sources }) => <Landing key={family} family={family} sources={sources} lever={lever} open={open} deeper={deeper}>
+            {family === 'hooks' && later > 0 && (
+              <div className="land-group">
+                <header><h3>While you work<span>up to {k(later)} more</span></h3></header>
+                <Button variant="bare" icon="chevron" onClick={() => root.current?.nextElementSibling?.scrollIntoView({ behavior: 'smooth' })}>See it pile up</Button>
+              </div>
+            )}
+          </Landing>)}
+        </div>}
+      </div>
+      {latest && (props.setup.data?.sessions.length ?? 0) > 1 && <section className="after since"><h2>Since the session before</h2><Against s={latest} props={props} most={8} /></section>}
+      <After project={project} open={open} />
     </main>
   )
 }

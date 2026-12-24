@@ -1,0 +1,39 @@
+/* Red was there, green is there now. These two colours are used for nothing else. */
+:root { --gone: #ff9d94; --gone-ground: #3b1418; --gone-mark: #7a2930; --new: #7ddba0; --new-ground: #0f3524; --new-mark: #1f6b46; }
+
+.wt-diff { overflow: hidden; border-radius: 10px; background: var(--track); box-shadow: inset 0 0 0 1px var(--line); }
+.wt-diff ul { margin: 0; }
+.wt-diff li { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 12px; font-size: 14px; line-height: 1.35; color: var(--text); }
+.wt-diff li.gone { background: var(--gone-ground); }
+.wt-diff li.new { background: var(--new-ground); }
+.wt-diff li.cut { min-height: 26px; justify-content: center; color: var(--muted); }
+.wt-diff li.same { color: var(--soft); }
+.wt-diff-sign { flex: none; width: 10px; font-size: 16px; font-weight: 700; line-height: 1; text-align: center; }
+.gone > .wt-diff-sign, .gone > .wt-diff-n { color: var(--gone); }
+.new > .wt-diff-sign, .new > .wt-diff-n { color: var(--new); }
+.wt-diff-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wt-diff-text button { padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
+.wt-diff-text button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.wt-diff-text small { margin-left: 8px; font-size: 13px; color: var(--soft); }
+.wt-diff-side { flex: none; display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
+.wt-diff-side .wt-button { height: 28px; padding: 0 10px; font-size: 13px; }
+.wt-diff-side small { font-size: 13px; color: var(--soft); } .wt-diff-side small.yours { color: var(--accent); }
+.row-size { min-width: 44px; text-align: right; }
+/* All ways back stand in one column. */
+.row-turn { display: flex; justify-content: flex-end; align-items: center; gap: 10px; min-width: 124px; }
+.kind-mark { display: inline-block; width: 15px; margin-right: 9px; vertical-align: -2px; color: color-mix(in srgb, var(--c) 72%, #fff); }
+.wt-diff mark { color: inherit; border-radius: 3px; }
+.gone mark { background: var(--gone-mark); } .new mark { background: var(--new-mark); }
+.wt-diff > .wt-button { margin: 4px 0; }
+
+.wt-diff.code ul { max-height: 420px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.wt-diff.code li { align-items: baseline; gap: 8px; min-height: 0; padding: 1px 12px 1px 0; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.wt-diff.code li.cut { padding: 4px 0; font-family: var(--font); }
+.wt-diff.code .wt-diff-text { white-space: pre-wrap; }
+.wt-diff-n { flex: none; width: 42px; text-align: right; color: var(--muted); user-select: none; }
+.wt-diff.code .wt-diff-sign { font-size: 13px; }
+
+.wt-swap { display: inline-flex; gap: 4px; font-size: 13px; line-height: 1.3; }
+.wt-swap del, .wt-swap ins { padding: 1px 7px; border-radius: 5px; text-decoration: none; color: var(--text); white-space: nowrap; }
+.wt-swap del { background: var(--gone-ground); } .wt-swap del::before { content: '− '; color: var(--gone); font-weight: 700; }
+.wt-swap ins { background: var(--new-ground); } .wt-swap ins::before { content: '+ '; color: var(--new); font-weight: 700; }
