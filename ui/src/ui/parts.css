@@ -5,7 +5,8 @@
 .wt-scope-bar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--track); }
 .wt-scope-bar i { transition: width .45s cubic-bezier(.2, .8, .2, 1); }
 .wt-scope i { display: block; }
-.wt-scope i.global { background: var(--accent); }
+/* Scope has its own two colours, so it is never mistaken for a kind of source. */
+.wt-scope i.global { background: var(--text); }
 .wt-scope i.project { background: var(--second); }
 .wt-scope i.fixed { background: repeating-linear-gradient(115deg, var(--muted) 0 3px, var(--track) 3px 6px); }
 .wt-scope dl { display: flex; gap: 24px; margin: 10px 0 0; }
