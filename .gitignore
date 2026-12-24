@@ -1,0 +1,7 @@
+/target
+node_modules
+dist
+.DS_Store
+# Real scan results contain project names. They must never be committed.
+*.scan.json
+/local
