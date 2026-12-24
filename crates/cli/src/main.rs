@@ -1,5 +1,6 @@
 //! `wavethunder scan [--json]` and `wavethunder web [port]`.
 
+mod api;
 mod web;
 
 use std::{env, path::PathBuf, process::ExitCode};

@@ -34,6 +34,8 @@
 .wt-source.off .wt-source-size { text-decoration: line-through; color: var(--soft); }
 .wt-source-use { grid-column: 1 / -1; font-size: 13px; color: var(--soft); }
 .wt-source-more { grid-column: 1 / -1; display: grid; gap: 10px; padding: 12px 0 4px; }
+.wt-together { width: 72px; font-size: 13px; color: var(--soft); }
+.wt-source-more .wt-button { justify-self: start; }
 .wt-source-more p { font-size: 14px; color: var(--soft); }
 .wt-source-more ul { max-height: 220px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; font-size: 14px; }
 .wt-source-more ul li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 8px 3px 0; color: var(--soft); overflow-wrap: anywhere; }

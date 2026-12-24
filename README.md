@@ -5,7 +5,8 @@ See what Claude Code loads into every project before you type a word, and what i
 Connectors, MCP servers, skills, subagents, `CLAUDE.md`, rules, memory and hooks: how big each one
 is, whether it is global or belongs to this project, and whether any use of it was found.
 
-**Status: early.** It reads and shows. The switches preview a saving; they do not change settings yet.
+**Status: early.** Every switch belongs to one project or to the global setup. Choices are saved in the app and change
+Claude Code's settings only when you press Apply, with a safety copy, a history and undo. See [docs/DATA.md](docs/DATA.md).
 
 ## Run it
 
@@ -16,6 +17,7 @@ npm --prefix ui install
 npm --prefix ui run build
 cargo run --release -- web     # opens a private address on this computer
 cargo run --release -- scan    # the same numbers in the terminal
+python3 scripts/smoke.py        # checks the built app against an invented home folder
 ```
 
 ## What is measured and what is estimated

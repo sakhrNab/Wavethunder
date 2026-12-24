@@ -1,6 +1,10 @@
 //! Finds projects from Claude Code's own history and measures each one.
 
-use crate::startup::{Builder, Item, Scope, When, hook_when, server_of};
+use crate::{
+    catalog::{control_of, mcp_json, own_servers, plugins, switch},
+    controls::Layers,
+    startup::{Builder, Item, Scope, When, hook_when, server_of},
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -32,6 +36,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(skip)]
+    pub cwd: PathBuf,
     pub exists: bool,
     pub worktree: bool,
     pub temporary: bool,
@@ -59,14 +65,14 @@ pub struct Pulse {
     pub chars: usize,
 }
 
-struct Start {
+pub(crate) struct Start {
     attachments: Vec<Value>,
-    tokens: u64,
-    version: Option<String>,
+    pub tokens: u64,
+    pub version: Option<String>,
     cwd: Option<String>,
 }
 
-fn secs(t: SystemTime) -> u64 {
+pub(crate) fn secs(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -78,7 +84,7 @@ fn lines(path: &Path) -> impl Iterator<Item = String> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-fn read_start(path: &Path) -> Option<Start> {
+pub(crate) fn read_start(path: &Path) -> Option<Start> {
     let (mut attachments, mut version, mut cwd) = (Vec::new(), None, None);
     for line in lines(path) {
         let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
@@ -191,15 +197,6 @@ fn fold(raw: Vec<Pulse>, messages: usize) -> Vec<Pulse> {
     steps.into_iter().map(|((at, when), chars)| Pulse { at, when, chars }).collect()
 }
 
-fn project_servers(config: &Value, cwd: &str) -> Vec<String> {
-    let mut names: Vec<String> = config["projects"][cwd]["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-    let shared = fs::read_to_string(Path::new(cwd).join(".mcp.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    if let Some(m) = shared.as_ref().and_then(|v| v["mcpServers"].as_object()) {
-        names.extend(m.keys().cloned());
-    }
-    names
-}
-
 fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
     let mut files: Vec<(u64, u64, PathBuf)> = fs::read_dir(dir)
         .ok()?
@@ -224,7 +221,8 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
         count_use(&f.2, &mut used);
     }
 
-    let servers = project_servers(config, &cwd);
+    let (shared, own) = (mcp_json(path), own_servers(config, path));
+    let servers = [shared.clone(), own.clone()].concat();
     let mut b = Builder::default();
     for a in &start.attachments {
         // Repeating hooks are averaged over a longer session below, not taken from one message.
@@ -236,7 +234,15 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
     let longest = sample.iter().max_by_key(|f| f.1)?;
     let hooks = read_hooks(&longest.2);
     hooks.records.iter().for_each(|r| b.hook(r));
-    let items = b.finish(&used);
+    let mut items = b.finish(&used);
+    let layers = Layers::project(home, path, config);
+    let named = plugins(&layers);
+    for i in &mut items {
+        match control_of(i, home, config, &shared, &own, &named) {
+            Ok(r) => i.switch = Some(switch(&layers, r)),
+            Err(why) => i.why = Some(why),
+        }
+    }
 
     let explained: usize = items.iter().filter(|i| i.when == When::Startup).map(|i| i.tokens).sum();
     Some(Project {
@@ -245,6 +251,7 @@ fn measure(dir: &Path, home: &Path, config: &Value) -> Option<Project> {
         exists: path.is_dir(),
         worktree: path.join(".git").is_file(),
         temporary: ["/private/", "/tmp", "/var/"].iter().any(|p| cwd.starts_with(p)),
+        cwd: path.into(),
         path: cwd.replace(&*home.to_string_lossy(), "~"),
         sessions: files.len(),
         last_used,

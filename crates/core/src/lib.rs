@@ -1,11 +1,16 @@
 //! Wavethunder engine: what Claude Code loads into each project, and what it costs.
 //!
-//! Read-only by construction: nothing in this crate writes a file. It reports names, sizes and
-//! counts, never the contents of instructions, memory, hooks or conversations.
+//! Only `apply` changes a Claude Code file, and only after a person pressed Apply. The rest reads,
+//! and reports names, sizes and counts, never the contents of instructions, memory, hooks or
+//! conversations.
 
+pub mod apply;
+pub mod catalog;
+pub mod controls;
 pub mod editions;
 pub mod scan;
 pub mod startup;
+pub mod store;
 
 pub use scan::{Project, Report, scan};
 pub use startup::{Item, Kind, Scope, When};

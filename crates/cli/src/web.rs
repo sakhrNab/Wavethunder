@@ -1,11 +1,11 @@
 //! `wavethunder web`: the same screens in a browser, served from this computer to this computer.
 //!
 //! Safety: listens on 127.0.0.1 only, answers only its own host name (stops DNS rebinding), needs a
-//! random key made at each start, allows no other site to read it, and has no route that writes.
+//! random key made at each start, and allows no other site to read or change anything.
 
+use crate::api::Api;
 use std::{fs, io::Read, path::{Component, Path, PathBuf}};
 use tiny_http::{Header, Method, Request, Response, Server};
-use wavethunder_core::scan;
 
 fn random_key() -> std::io::Result<String> {
     let mut b = [0u8; 24];
@@ -66,33 +66,45 @@ fn reply(req: Request, status: u16, kind: &str, body: Vec<u8>) {
     let _ = req.respond(r);
 }
 
+const BODY_LIMIT: u64 = 1 << 20;
+
 pub fn run(home: &Path, ui: &Path, port: u16) -> std::io::Result<()> {
     let server = Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)?;
     let port = server.server_addr().to_ip().map_or(port, |a| a.port());
     let key = random_key()?;
+    let mut api = Api::new(home.into()).map_err(std::io::Error::other)?;
     // The key sits after '#', so browsers never send it in a request line or a referrer.
     println!("Wavethunder is open at http://127.0.0.1:{port}/#{key}");
-    println!("Read-only. Press Ctrl+C to stop.");
+    println!("It changes a setting only when you press Apply. Press Ctrl+C to stop.");
     for mut req in server.incoming_requests() {
-        let _ = req.as_reader().take(1024).read_to_end(&mut Vec::new());
-        if *req.method() != Method::Get {
-            reply(req, 405, "text/plain", b"Read-only".to_vec());
+        let mut body = Vec::new();
+        let read = req.as_reader().take(BODY_LIMIT + 1).read_to_end(&mut body);
+        let url = req.url().to_string();
+        let post = *req.method() == Method::Post;
+        if !post && *req.method() != Method::Get {
+            reply(req, 405, "text/plain", b"Not allowed".to_vec());
             continue;
         }
-        let url = req.url().to_string();
-        if url == "/api/report" {
+        if url.starts_with("/api/") {
             let (h, o, k) = (header(&req, "Host"), header(&req, "Origin"), header(&req, "X-Wavethunder-Key"));
-            if !allowed(h.as_deref(), o.as_deref(), k.as_deref(), port, &key) {
+            // A browser always names the page that posts, so a change without it is refused.
+            if !allowed(h.as_deref(), o.as_deref(), k.as_deref(), port, &key) || post && o.is_none() {
                 reply(req, 403, "text/plain", b"Open the address shown in the terminal.".to_vec());
                 continue;
             }
-            match serde_json::to_vec(&scan(home)) {
-                Ok(b) => reply(req, 200, "application/json", b),
-                Err(_) => reply(req, 500, "text/plain", b"Could not build the report.".to_vec()),
+            if read.is_err() || body.len() as u64 > BODY_LIMIT {
+                reply(req, 413, "text/plain", b"Too much at once.".to_vec());
+                continue;
+            }
+            let answer = if post { api.post(&url, &serde_json::from_slice(&body).unwrap_or_default()) } else { api.get(&url) };
+            match answer {
+                Some(Ok(v)) => reply(req, 200, "application/json", v.to_string().into_bytes()),
+                Some(Err(e)) => reply(req, 422, "text/plain; charset=utf-8", e.into_bytes()),
+                None => reply(req, 404, "text/plain", b"Not found".to_vec()),
             }
             continue;
         }
-        match asset(ui, &url).and_then(|p| fs::read(&p).ok().map(|b| (mime(&p), b))) {
+        match asset(ui, &url).filter(|_| !post).and_then(|p| fs::read(&p).ok().map(|b| (mime(&p), b))) {
             Some((m, b)) => reply(req, 200, m, b),
             None => reply(req, 404, "text/plain", b"Not found".to_vec()),
         }

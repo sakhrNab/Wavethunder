@@ -1,28 +1,72 @@
 import { expect, test } from 'vitest'
-import { type Item, type Project, choiceOf, choose, flip, hookLevels, idle, isOff, k, labels, layersOf, othersWith, sourcesOf, totals, useText } from './model'
+import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, hookLevels, idle, isOn, k, labels, layersOf, live, noSwitch, pick, refName, sourcesOf, stateOf, totals, useText } from './model'
 
-const item = (o: Partial<Item>): Item => ({ id: 'x', kind: 'connector', name: 'X', scope: 'global', when: 'startup', chars: 0, tokens: 100, count: 1, used: 0, ...o })
+const sw = (o: Partial<Switch> = {}): Switch => ({ control: 'skill', key: 'x', own: 'inherit', inherited: 'on', shared: false, choices: ['inherit', 'on', 'name', 'manual', 'off'], ...o })
+const item = (o: Partial<Item>): Item => {
+  const id = o.id ?? 'x'
+  return { id, kind: 'connector', name: 'X', scope: 'global', when: 'startup', chars: 0, tokens: 100, count: 1, used: 0, builtin: false, why: null, switch: sw({ control: 'server', key: id, choices: ['inherit', 'off'] }), ...o }
+}
 const project = (items: Item[], o: Partial<Project> = {}): Project => ({
   id: 'p', name: 'app', path: '~/a/app', exists: true, worktree: false, temporary: false, sessions: 1, last_used: 0, version: null,
   start_tokens: 1000, unexplained_tokens: 500, use_sessions: 3, items, timeline: [], timeline_messages: 0, compactions: [], ...o,
 })
 
-test('switching off a startup source lowers the total, a repeating hook does not', () => {
-  const p = project([item({ id: 'a' }), item({ id: 'h', kind: 'hook', when: 'message', used: null })])
-  expect(totals(p, { p: ['a', 'h'] })).toMatchObject({ now: 1000, after: 900, saved: 100 })
+test('a choice in one project never reaches another', () => {
+  const a = project([item({})], { id: 'a' })
+  const b = project([item({})], { id: 'b' })
+  const d = flip({}, a, sourcesOf(a).filter((s) => s.id === 'x'), false)
+  expect([totals(a, d).saved, totals(b, d).saved]).toEqual([100, 0])
+  expect(Object.keys(d)).toEqual(['a'])
 })
 
-test('the fixed part can never be switched off', () => {
-  expect(totals(project([]), { p: ['fixed', 'rest'] })).toMatchObject({ saved: 0, byScope: { fixed: 0, rest: 500 } })
+test('a global choice reaches projects that follow it, and no project with its own setting', () => {
+  const d = pick({}, GLOBAL, sw(), 'off')
+  expect(stateOf(sw(), 'p', d)).toBe('off')
+  expect(stateOf(sw({ own: 'on' }), 'p', d)).toBe('on')
+  expect(stateOf(sw({ shared: true }), 'p', d)).toBe('on')
+})
+
+test('a project cannot undo a global block for connectors, but can for skills', () => {
+  expect(stateOf(sw({ control: 'server', inherited: 'off', own: 'on' }), 'p', {})).toBe('off')
+  expect(stateOf(sw({ inherited: 'off', own: 'on' }), 'p', {})).toBe('on')
+})
+
+test('switching off and on again leaves nothing to apply', () => {
+  for (const s of [sw(), sw({ own: 'name' }), sw({ own: 'on', inherited: 'off' })]) {
+    expect(flipOne(flipOne({}, 'p', s, false), 'p', s, true)).toEqual({ p: {} })
+  }
+})
+
+test('switching on something that is off globally sets it here only', () => {
+  expect(flipOne({}, 'p', sw({ inherited: 'off' }), true)).toEqual({ p: { 'skill:x': 'on' } })
+  expect(flipOne({}, 'p', sw({ own: 'off' }), true)).toEqual({ p: { 'skill:x': 'inherit' } })
+})
+
+test('a name alone costs less than the whole entry, and typed-only costs nothing', () => {
+  const s = (own: Switch['own']) => { const p = project([item({ kind: 'skill', name: 'abcde', switch: sw({ own }) })]); return totals(p, {}).byScope.global }
+  expect([s('on'), s('name'), s('manual'), s('off')]).toEqual([100, 2, 0, 0])
+})
+
+test('what has no switch cannot be switched, and is never suggested', () => {
+  const p = project([item({ switch: null, why: 'app' })])
+  const s = sourcesOf(p).find((x) => x.id === 'x')!
+  const d = flip({}, p, [s], false)
+  expect([noSwitch(s), isOn(s, p, d), live(s, p, d), idle(p).length]).toEqual([true, true, 100, 0])
+  expect(totals(p, d)).toMatchObject({ saved: 0, byScope: { rest: 500 } })
+})
+
+test('something switched on that the last session did not have is counted as unknown', () => {
+  expect(totals(project([]), { p: { 'skill:new': 'on', 'skill:old': 'off' } }).unknown).toBe(1)
 })
 
 test('skills are one source, and unknown use is never reported as zero', () => {
   const p = project([
     item({ id: 's1', kind: 'skill', used: 0 }), item({ id: 's2', kind: 'skill', used: 2 }),
-    item({ id: 'm', kind: 'memory', scope: 'project', used: null }),
+    item({ id: 'b1', kind: 'skill', builtin: true }), item({ id: 'm', kind: 'memory', scope: 'project', used: null }),
   ])
   const by = (id: string) => sourcesOf(p).find((x) => x.id === id)!
   expect(by('skills:global')).toMatchObject({ tokens: 200, used: 2 })
+  expect(by('skills:builtin').tokens).toBe(100)
   expect(useText(by('m'), p)).toBe('Use cannot be measured')
   expect(idle(p)).toEqual([])
 })
@@ -33,40 +77,14 @@ test('a connector known only by its id gets a readable name', () => {
 })
 
 test('layers run from fixed to global to this project and lose no tokens', () => {
-  const p = project([item({ id: 'a' }), item({ id: 'b', scope: 'project' }), item({ id: 'c', kind: 'skill' })])
-  const l = layersOf(p)
+  const l = layersOf(project([item({ id: 'a' }), item({ id: 'b', scope: 'project' }), item({ id: 'c', kind: 'skill' })]))
   expect(l.map((x) => x.scope)).toEqual(['rest', 'global', 'global', 'project'])
   expect(l.reduce((n, x) => n + x.tokens, 0)).toBe(800)
 })
 
-test('"off here" leaves other projects alone, "only here" switches them off, "everywhere" restores all', () => {
-  const a = project([item({ id: 'x' })], { id: 'a' })
-  const b = project([item({ id: 'x' })], { id: 'b' })
-  const c = project([], { id: 'c' })
-  const ps = [a, b, c]
-  const off = choose({}, ps, 'a', ['x'], 'off')
-  expect([isOff(off, 'a', 'x'), isOff(off, 'b', 'x'), choiceOf(off, ps, 'a', 'x')]).toEqual([true, false, 'off'])
-  const only = choose(off, ps, 'a', ['x'], 'only')
-  expect([isOff(only, 'a', 'x'), isOff(only, 'b', 'x'), isOff(only, 'c', 'x'), choiceOf(only, ps, 'a', 'x')]).toEqual([false, true, false, 'only'])
-  const all = choose(only, ps, 'a', ['x'], 'everywhere')
-  expect([isOff(all, 'b', 'x'), choiceOf(all, ps, 'a', 'x')]).toEqual([false, 'everywhere'])
-})
-
-test('a source no other project loads has no "only here" state', () => {
-  const ps = [project([item({ id: 'x' })], { id: 'a' }), project([], { id: 'b' })]
-  expect(othersWith(ps, 'a', 'x')).toEqual([])
-})
-
-test('"only here" covers repeating hooks as well', () => {
-  const hook = item({ id: 'h', kind: 'hook', when: 'message', used: null })
-  const ps = [project([hook], { id: 'a' }), project([hook], { id: 'b' })]
-  expect(choiceOf(choose({}, ps, 'a', ['h'], 'only'), ps, 'a', 'h')).toBe('only')
-})
-
-test('the plain switch changes one project and never doubles an entry', () => {
-  const off = flip(flip({}, 'a', ['x'], false), 'a', ['x', 'y'], false)
-  expect(off).toEqual({ a: ['x', 'y'] })
-  expect(flip(off, 'a', ['x'], true)).toEqual({ a: ['y'] })
+test('saved choices come back as they were', () => {
+  expect(draftsOf([{ setup: '', control: 'memory', key: 'auto', state: 'off' }, { setup: 'p', control: 'skill', key: 'a:b', state: 'name' }])).toEqual({ '': { 'memory:auto': 'off' }, p: { 'skill:a:b': 'name' } })
+  expect(refName({ control: 'instructions', key: '/x/y/app/CLAUDE.md' })).toBe('app/CLAUDE.md')
 })
 
 test('hook text piles up and drops when the session is compacted', () => {

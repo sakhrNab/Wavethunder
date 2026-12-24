@@ -1,10 +1,12 @@
-# What the mockups show that the engine cannot do yet
+# What version D shows that is not finished
 
-- **Switches** preview the saving only. Writing settings, with backup and undo, is not built.
-- **Undo** covers the preview only.
 - **AI recommendations** are not built. The one suggestion on screen is a plain rule: connectors with no use found.
 - **Team features** are a list, with no licence check.
 - **Watching for changes** is not built; "Scan again" re-reads everything.
+- **Desktop app** is not built; this is the local web version.
 - **Hook names** are missing where the session record does not say which script ran. Those hooks are grouped by event.
 - **Helper sessions** are not read, so use by helpers is not counted.
-- **Hook scope** is always shown as Global. Telling project hooks apart needs the settings files.
+- **Something switched on that the last session did not have** is not in the start total until the next session.
+- **Hooks written inside a skill or subagent** are not listed.
+
+Switches, saved choices, Apply, safety copies, history and undo are built: see `docs/DATA.md`.

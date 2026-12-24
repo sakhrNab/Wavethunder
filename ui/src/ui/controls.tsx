@@ -37,10 +37,11 @@ export const Button = ({ children, icon, label, variant = 'quiet', disabled, exp
   </button>
 )
 
-interface SwitchProps { on: boolean; label: string; onChange: (on: boolean) => void; onPreview?: (showing: boolean) => void }
-export const Switch = ({ on, label, onChange, onPreview }: SwitchProps) => (
+/** `follows` draws the switch hollow: it shows what applies, but nothing is set here. */
+interface SwitchProps { on: boolean; follows?: boolean; label: string; onChange: (on: boolean) => void; onPreview?: (showing: boolean) => void }
+export const Switch = ({ on, follows, label, onChange, onPreview }: SwitchProps) => (
   <button
-    type="button" role="switch" aria-checked={on} aria-label={label} className="wt-switch"
+    type="button" role="switch" aria-checked={on} aria-label={label} className={`wt-switch${follows ? ' follows' : ''}`}
     onClick={() => onChange(!on)}
     onPointerEnter={() => onPreview?.(true)} onPointerLeave={() => onPreview?.(false)}
     onFocus={() => onPreview?.(true)} onBlur={() => onPreview?.(false)}
@@ -50,7 +51,8 @@ export const Switch = ({ on, label, onChange, onPreview }: SwitchProps) => (
   </button>
 )
 
-export const Locked = () => <span className="wt-locked"><Icon name="lock" size={14} />Fixed</span>
+/** `Fixed` is Claude Code itself; `No switch` is something only another app can turn off. */
+export const Locked = ({ label = 'Fixed' }: { label?: 'Fixed' | 'No switch' }) => <span className="wt-locked"><Icon name="lock" size={14} />{label}</span>
 
 interface SegmentedProps<T extends string> { label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (v: T) => void }
 export const Segmented = <T extends string>({ label, value, options, onChange }: SegmentedProps<T>) => (
@@ -79,6 +81,11 @@ export function useDismiss(open: boolean, close: () => void) {
 }
 
 export interface Option { value: string; label: string; note?: string; value2?: string }
+interface SearchProps { value: string; label: string; onChange: (v: string) => void; autoFocus?: boolean; controls?: string }
+export const Search = ({ value, label, onChange, autoFocus, controls }: SearchProps) => (
+  <label className="wt-search"><Icon name="search" /><input autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label} aria-controls={controls} /></label>
+)
+
 interface PickerProps { label: string; value: string; options: readonly Option[]; onChange: (v: string) => void }
 
 export function Picker({ label, value, options, onChange }: PickerProps) {
@@ -106,7 +113,7 @@ export function Picker({ label, value, options, onChange }: PickerProps) {
       </button>
       {open && (
         <div className="wt-menu">
-          <label className="wt-search"><Icon name="search" /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Find a project" aria-controls={id} /></label>
+          <Search autoFocus value={query} onChange={setQuery} label="Find a project" controls={id} />
           <div role="listbox" id={id} aria-label={label} className="wt-options">
             {shown.map((o) => (
               <button key={o.value} type="button" role="option" aria-selected={o.value === value} onClick={() => pick(o.value)}>

@@ -17,9 +17,11 @@
 .wt-switch-knob { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .2s cubic-bezier(.3, 1.4, .5, 1), background .18s; }
 .wt-switch[aria-checked=true] .wt-switch-track { background: var(--accent); box-shadow: none; }
 .wt-switch[aria-checked=true] .wt-switch-knob { transform: translateX(18px); background: var(--on-accent); }
+.wt-switch.follows[aria-checked=true] .wt-switch-track { background: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.wt-switch.follows[aria-checked=true] .wt-switch-knob { background: var(--accent); }
 .wt-switch-word { width: 24px; font-size: 13px; color: var(--soft); text-align: left; }
 .wt-switch:hover .wt-switch-word { color: var(--text); }
-.wt-locked { display: inline-flex; align-items: center; gap: 6px; height: 32px; width: 72px; font-size: 13px; color: var(--soft); }
+.wt-locked { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-width: 72px; font-size: 13px; color: var(--soft); white-space: nowrap; }
 
 .wt-segmented { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--track); box-shadow: inset 0 0 0 1px var(--line); }
 .wt-segmented button { flex: 1; height: 32px; padding: 0 10px; border-radius: calc(var(--r-control) - 3px); font-size: 13px; font-weight: 600; color: var(--soft); white-space: nowrap; }
@@ -33,7 +35,9 @@
 .wt-picker-trigger .wt-icon { transition: transform .18s; }
 .wt-picker-trigger[aria-expanded=true] .wt-icon { transform: rotate(180deg); }
 .wt-menu { position: absolute; z-index: 30; top: 48px; left: 0; width: 420px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 24px 60px rgb(0 0 0 / .5); overflow: hidden; }
-.wt-search { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 48px; border-bottom: 1px solid var(--line); color: var(--soft); }
+.wt-search { display: flex; align-items: center; gap: 10px; width: 260px; height: 40px; padding: 0 14px; border-radius: var(--r-control); background: var(--track); box-shadow: inset 0 0 0 1px var(--line); color: var(--soft); }
+.wt-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.wt-menu .wt-search { width: auto; height: 48px; padding: 0 16px; border-radius: 0; background: none; box-shadow: inset 0 -1px 0 var(--line); }
 .wt-search input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: none; border: 0; outline: none; }
 .wt-search input::placeholder { color: var(--muted); }
 .wt-options { max-height: 420px; overflow-y: auto; padding: 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

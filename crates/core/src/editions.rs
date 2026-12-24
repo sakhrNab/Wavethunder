@@ -26,8 +26,8 @@ const fn feature(id: &'static str, name: &'static str, edition: Edition, built: 
 pub const FEATURES: &[Feature] = &[
     feature("startup", "See what every project loads", Edition::Free, true),
     feature("hooks", "See what hooks add", Edition::Free, true),
-    feature("switches", "Turn things on or off per project", Edition::Free, false),
-    feature("undo", "Backup and undo", Edition::Free, false),
+    feature("switches", "Turn things on or off per project", Edition::Free, true),
+    feature("undo", "Backup and undo", Edition::Free, true),
     feature("advice", "AI recommendations with your own CLI", Edition::Free, false),
     feature("team_profiles", "Shared team profiles", Edition::Team, false),
     feature("team_policy", "Company-wide rules", Edition::Team, false),

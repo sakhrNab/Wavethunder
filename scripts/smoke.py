@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Smoke path: the built app against an invented home folder. No model, no browser, no real settings.
+
+  python3 scripts/smoke.py            runs every step and removes the folder
+  python3 scripts/smoke.py --keep DIR only makes the invented home folder, for trying the screens
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def put(p, v):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(v if isinstance(v, str) else json.dumps(v, indent=2))
+
+
+def make(home):
+    c = home / '.claude'
+    put(c / 'settings.json', {'env': {'TOKEN': 'keep'}, 'enabledPlugins': {'kit@market': True},
+                              'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': '/x/hello.sh'}]}]}})
+    put(c / 'CLAUDE.md', 'Be kind. ' * 200)
+    for n in ('paint', 'write', 'count'):
+        put(c / f'skills/{n}/SKILL.md', f'---\nname: {n}\ndescription: Use this to {n} things well, every time.\n---\n')
+    put(c / 'agents/helper.md', '---\nname: helper\ndescription: Helps.\n---\n')
+    put(c / 'plugins/installed_plugins.json', {'version': 2, 'plugins': {'kit@market': [{'scope': 'user', 'installPath': str(c / 'plugins/kit')}]}})
+    put(c / 'plugins/kit/skills/saw/SKILL.md', '---\nname: saw\n---\n')
+    projects = {}
+    for i, n in enumerate(('alpha', 'beta')):
+        p = home / 'code' / n
+        (p / '.git/info').mkdir(parents=True)
+        put(p / 'CLAUDE.md', f'About {n}. ' * 80)
+        put(p / f'.claude/skills/only-{n}/SKILL.md', f'---\nname: only-{n}\ndescription: Only for {n}.\n---\n')
+        projects[str(p)] = {}
+        names = ['paint', 'write', 'count', f'only-{n}', 'loop', 'kit:saw']
+        files = [{'path': str(c / 'CLAUDE.md'), 'type': 'User', 'content': 'x' * 1800}, {'path': str(p / 'CLAUDE.md'), 'type': 'Project', 'content': 'x' * 900}]
+        attachments = [
+            {'type': 'deferred_tools_delta', 'addedNames': ['mcp__claude_ai_Mail_MCP__send_it', 'Monitor'], 'addedLines': ['mcp__claude_ai_Mail_MCP__send_it' * 30, 'Monitor']},
+            {'type': 'skill_listing', 'names': names, 'content': '\n'.join(f'- {x}: ' + 'words ' * 40 for x in names)},
+            {'type': 'agent_listing_delta', 'addedTypes': ['helper', 'Explore'], 'addedLines': ['- helper: Helps.', '- Explore: Looks.'], 'builtInTypes': ['Explore']},
+            {'type': 'instructions', 'files': files},
+        ]
+        folder = c / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', str(p))
+        for s in range(3):
+            rows = [{'type': 'attachment', 'cwd': str(p), 'version': '2.1.0', 'attachment': a} for a in attachments]
+            rows.append({'type': 'assistant', 'message': {'usage': {'input_tokens': 9000 + 700 * s + 100 * i}, 'content': []}})
+            put(folder / f'{n}-{s}.jsonl', '\n'.join(map(json.dumps, rows)))
+        put(folder / 'memory/MEMORY.md', 'remember ' * 50)
+    put(home / '.claude.json', {'numStartups': 7, 'claudeAiMcpEverConnected': ['claude.ai Mail MCP'], 'projects': projects})
+
+
+class App:
+    def __init__(self, home):
+        self.home = home
+        env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home), 'WAVETHUNDER_UI': str(ROOT / 'ui/dist')}
+        self.run = subprocess.Popen([str(ROOT / 'target/release/wavethunder'), 'web', '0'], env=env, stdout=subprocess.PIPE, text=True)
+        self.base, self.key = re.search(r'(http://[^/]+)/#(\w+)', self.run.stdout.readline()).groups()
+
+    def call(self, path, body=None, **headers):
+        h = {'X-Wavethunder-Key': self.key, **({'Origin': self.base} if body is not None else {}), **headers}
+        try:
+            return json.load(urllib.request.urlopen(urllib.request.Request(self.base + path, headers=h, data=None if body is None else json.dumps(body).encode()), timeout=20))
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def stop(self):
+        self.run.terminate()
+        self.run.wait()
+
+
+def main():
+    home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix='wavethunder-smoke-')))
+    failed = 0
+
+    def step(name, ok):
+        nonlocal failed
+        failed += not ok
+        print('OK  ' if ok else 'FAIL', name)
+
+    make(home)
+    app = App(home)
+    try:
+        read = lambda p: json.loads((home / p).read_text()) if (home / p).exists() else None
+        r = app.call('/api/report')
+        ids = {p['name']: p['id'] for p in r['projects']}
+        a, b = ids['alpha'], ids['beta']
+        step('finds both projects', len(ids) == 2)
+        s = app.call('/api/setup?' + a)
+        have = {(e['kind'], e['scope'], e['name']) for e in s['entries']}
+        step('lists every kind, global and own', {('skill', 'global', 'paint'), ('skill', 'project', 'only-alpha'), ('skill', 'global', 'loop'), ('agent', 'global', 'helper'), ('agent', 'global', 'Explore'),
+             ('plugin', 'global', 'kit'), ('connector', 'global', 'Mail'), ('instructions', 'global', 'CLAUDE.md'), ('instructions', 'project', 'CLAUDE.md'), ('memory', 'project', 'MEMORY.md'), ('hook', 'global', 'hello.sh')} <= have)
+        step('nothing of the other project is listed', not any('beta' in e['name'] for e in s['entries']))
+        step('sessions are measured', [x['start_tokens'] for x in s['sessions']] and len(s['sessions']) == 3)
+        picks = [{'control': 'skill', 'key': 'paint', 'state': 'name'}, {'control': 'server', 'key': 'claude.ai Mail MCP', 'state': 'off'}, {'control': 'agent', 'key': 'Explore', 'state': 'off'}]
+        step('refuses another site', app.call('/api/draft', {'setup': a, 'picks': picks}, Origin='http://evil.example') == 403)
+        step('refuses a change without a setup', app.call('/api/draft', {'picks': picks}) == 422)
+        step('saves choices', app.call('/api/draft', {'setup': a, 'picks': picks}) is None)
+        step('choosing writes nothing', not (home / 'code/alpha/.claude/settings.local.json').exists())
+        app.stop()
+        app = App(home)
+        step('choices survive a restart', len(app.call('/api/report')['drafts']) == 3)
+        before = (home / '.claude/settings.json').read_text()
+        out = app.call('/api/apply', {'setup': a})
+        step('applies all three', len(out['done']) == 3 and not out['problems'])
+        step('writes the project file', read('code/alpha/.claude/settings.local.json') == {'skillOverrides': {'paint': 'name-only'}, 'permissions': {'deny': ['Agent(Explore)']}})
+        c = read('.claude.json')
+        step('writes the connector for this project only', c['projects'][str(home / 'code/alpha')] == {'disabledMcpServers': ['claude.ai Mail MCP']} and c['projects'][str(home / 'code/beta')] == {} and c['numStartups'] == 7)
+        step('the other project and the global file are untouched', read('code/beta/.claude/settings.local.json') is None and (home / '.claude/settings.json').read_text() == before)
+        s = app.call('/api/setup?' + a)
+        step('the setup reads back what was written', next(e for e in s['entries'] if e['name'] == 'paint')['switch']['own'] == 'name' and len(s['history']) == 1)
+        out = app.call('/api/undo', {'change': s['history'][0]['id']})
+        step('undo puts everything back', len(out['done']) == 3 and read('code/alpha/.claude/settings.local.json') == {} and read('.claude.json')['projects'][str(home / 'code/alpha')] == {})
+    finally:
+        app.stop()
+        shutil.rmtree(home, ignore_errors=True)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--keep']:
+        make(pathlib.Path(sys.argv[2]).resolve())
+        print('made', sys.argv[2])
+    else:
+        sys.exit(main())

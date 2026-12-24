@@ -14,6 +14,7 @@ pub enum Kind {
     Instructions,
     Memory,
     Hook,
+    Plugin,
     System,
 }
 
@@ -46,6 +47,14 @@ pub struct Item {
     pub tokens: usize,
     #[serde(skip)]
     name_chars: usize,
+    /// The exact name Claude Code uses, as far as the session shows it.
+    #[serde(skip)]
+    pub key: String,
+    /// Comes with Claude Code, but can still be switched off.
+    pub builtin: bool,
+    pub switch: Option<crate::catalog::Switch>,
+    /// Why there is no switch.
+    pub why: Option<&'static str>,
     /// Tools a server lists, or times a repeating hook fired in the sampled session.
     pub count: usize,
     /// Times used in the sampled history; `None` where use cannot be observed.
@@ -110,6 +119,7 @@ impl Builder {
         let id = format!("{kind:?}:{when:?}:{key}").to_lowercase();
         let e = self.map.entry(id.clone()).or_insert(Item {
             id, kind, name, scope, when, chars: 0, tokens: 0, name_chars: 0, count: 0, used: None,
+            key: key.to_string(), builtin: false, switch: None, why: None,
         });
         e.chars += chars;
         e.count += count;
@@ -119,11 +129,22 @@ impl Builder {
         }
     }
 
-    fn server(&mut self, key: &str, connected_here: &[String], chars: usize, tools: usize) {
+    fn server(&mut self, raw: &str, connected_here: &[String], chars: usize, tools: usize) {
+        let key = &server_key(raw);
         let connector = key.starts_with("claude_ai_");
-        let scope = if connected_here.iter().any(|s| server_key(s) == key) { Scope::Project } else { Scope::Global };
+        let scope = if connected_here.iter().any(|s| server_key(s) == *key) { Scope::Project } else { Scope::Global };
         let kind = if connector { Kind::Connector } else { Kind::Mcp };
         self.add(kind, key, pretty_server(key), scope, When::Startup, chars, tools);
+        // Server instructions carry the real name; tool names only a simplified one.
+        if raw != key && let Some(i) = self.map.get_mut(&format!("{kind:?}:startup:{key}").to_lowercase()) {
+            i.key = raw.to_string();
+        }
+    }
+
+    fn mark(&mut self, kind: Kind, key: &str, builtin: bool) {
+        if let Some(i) = self.map.get_mut(&format!("{kind:?}:startup:{key}").to_lowercase()) {
+            i.builtin = builtin;
+        }
     }
 
     /// Reads one startup attachment. `project_servers` are the servers configured for this project.
@@ -144,7 +165,7 @@ impl Builder {
                 let blocks = strings(a, "addedBlocks");
                 for (i, n) in strings(a, "addedNames").iter().enumerate() {
                     let chars = blocks.get(i).map_or(0, |b| b.chars().count());
-                    self.server(&server_key(n), project_servers, chars, 0);
+                    self.server(n, project_servers, chars, 0);
                 }
             }
             "skill_listing" => {
@@ -152,27 +173,26 @@ impl Builder {
                 for (n, chars) in split_skills(a["content"].as_str().unwrap_or_default(), &names) {
                     let scope = if project != home && project.join(".claude/skills").join(&n).exists() {
                         Scope::Project
-                    } else if n.contains(':') || home.join(".claude/skills").join(&n).exists() {
-                        Scope::Global
                     } else {
-                        Scope::Fixed
+                        Scope::Global
                     };
+                    let yours = n.contains(':') || scope == Scope::Project || home.join(".claude/skills").join(&n).exists() || [home, project].iter().any(|d| d.join(format!(".claude/commands/{n}.md")).exists());
                     self.add(Kind::Skill, &n, n.clone(), scope, When::Startup, chars, 1);
+                    self.mark(Kind::Skill, &n, !yours);
                 }
             }
             "agent_listing_delta" => {
                 let lines = strings(a, "addedLines");
                 let builtin = strings(a, "builtInTypes");
                 for (i, n) in strings(a, "addedTypes").iter().enumerate() {
-                    let scope = if builtin.contains(n) {
-                        Scope::Fixed
-                    } else if project != home && project.join(format!(".claude/agents/{n}.md")).exists() {
+                    let scope = if !builtin.contains(n) && project != home && project.join(format!(".claude/agents/{n}.md")).exists() {
                         Scope::Project
                     } else {
                         Scope::Global
                     };
                     let chars = lines.get(i).map_or(0, |l| l.chars().count());
                     self.add(Kind::Agent, n, n.to_string(), scope, When::Startup, chars, 1);
+                    self.mark(Kind::Agent, n, builtin.contains(n));
                 }
             }
             "instructions" => {
@@ -248,7 +268,7 @@ fn event_label(event: &str) -> &str {
 }
 
 /// The script's file name only, so no path or argument leaves this function.
-fn script_name(command: &str) -> Option<String> {
+pub fn script_name(command: &str) -> Option<String> {
     command
         .split_whitespace()
         .map(|w| w.trim_matches(|c| c == '"' || c == '\''))

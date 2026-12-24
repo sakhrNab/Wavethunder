@@ -3,6 +3,51 @@ export type Kind = 'connector' | 'mcp' | 'skill' | 'agent' | 'instructions' | 'm
 export type Scope = 'fixed' | 'global' | 'project' | 'rest'
 export type When = 'startup' | 'message' | 'tool'
 
+/** What a switch can be set to. `inherit` means: no entry of its own, follow the global setup. */
+export type State = 'inherit' | 'on' | 'name' | 'manual' | 'off'
+export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent'
+export interface Ref { control: Control; key: string }
+export interface Switch extends Ref { own: State; inherited: State; shared: boolean; choices: State[] }
+export const refId = (r: Ref) => `${r.control}:${r.key}`
+
+/** Choices not applied yet: per setup (a project id, or '' for the global setup), per switch. */
+export type Drafts = Readonly<Record<string, Readonly<Record<string, State>>>>
+export const GLOBAL = ''
+
+const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent']
+
+/** What applies in a setup when it says nothing itself, counting a waiting global choice. */
+export function above(s: Switch, setup: string, drafts: Drafts): State {
+  const g = setup === GLOBAL || s.shared ? undefined : drafts[GLOBAL]?.[refId(s)]
+  if (g === undefined) return s.inherited
+  return g === 'inherit' ? (s.control === 'plugin' ? 'off' : 'on') : g
+}
+export const ownState = (s: Switch, setup: string, drafts: Drafts): State => drafts[setup]?.[refId(s)] ?? s.own
+
+export function stateOf(s: Switch, setup: string, drafts: Drafts): State {
+  const up = above(s, setup, drafts)
+  const own = ownState(s, setup, drafts)
+  return own === 'inherit' || (up === 'off' && ADDITIVE.includes(s.control)) ? up : own
+}
+export const loads = (s: State) => s === 'on' || s === 'name'
+
+/** Sets one switch in one setup. Going back to what is already set forgets the choice. */
+export function pick(drafts: Drafts, setup: string, s: Switch, state: State): Drafts {
+  const { [refId(s)]: _, ...rest } = drafts[setup] ?? {}
+  return { ...drafts, [setup]: state === s.own ? rest : { ...rest, [refId(s)]: state } }
+}
+
+/** The plain on/off switch: "on" goes back to what was set before, or follows the global setup. */
+export function flipOne(drafts: Drafts, setup: string, s: Switch, on: boolean): Drafts {
+  if (s.choices.length === 0) return drafts
+  if (!on) return pick(drafts, setup, s, 'off')
+  if (loads(s.own)) return pick(drafts, setup, s, s.own)
+  return pick(drafts, setup, s, loads(above(s, setup, drafts)) && s.choices.includes('inherit') ? 'inherit' : s.choices.includes('on') ? 'on' : 'inherit')
+}
+
+/** Tokens at the start in a given state. A name alone costs about its own length. */
+export const cost = (tokens: number, name: string, s: State) => (!loads(s) ? 0 : s === 'name' ? Math.min(tokens, Math.ceil((name.length + 3) / 4)) : tokens)
+
 export interface Item {
   id: string
   kind: Kind
@@ -13,6 +58,9 @@ export interface Item {
   tokens: number
   count: number
   used: number | null
+  builtin: boolean
+  switch: Switch | null
+  why: string | null
 }
 export interface Pulse { at: number; when: When; chars: number }
 export interface Project {
@@ -34,7 +82,14 @@ export interface Project {
   compactions: number[]
 }
 export interface Feature { id: string; name: string; edition: 'free' | 'team'; built: boolean }
-export interface Report { generated: number; projects: Project[]; features: Feature[] }
+export interface Draft extends Ref { setup: string; state: State }
+export interface Report { generated: number; projects: Project[]; features: Feature[]; drafts: Draft[] }
+
+export function draftsOf(list: readonly Draft[]): Drafts {
+  const out: Record<string, Record<string, State>> = {}
+  for (const d of list) (out[d.setup] ??= {})[refId(d)] = d.state
+  return out
+}
 
 export const TIMELINE_STEPS = 160
 
@@ -73,15 +128,21 @@ export interface Source {
 
 const bundle = (i: Item): [string, string] => {
   if (i.scope === 'fixed') return ['fixed', FAMILY_LABEL.core]
+  if (i.switch?.control === 'plugin') return [`plugin:${i.switch.key}`, `${i.switch.key.split('@')[0]} (plugin)`]
+  if (i.kind === 'skill' && i.builtin) return ['skills:builtin', 'Built-in skills']
+  if (i.kind === 'agent' && i.builtin) return ['agents:builtin', 'Built-in subagents']
   if (i.kind === 'skill') return [`skills:${i.scope}`, i.scope === 'global' ? 'Your global skills' : "This project's skills"]
   if (i.kind === 'agent') return [`agents:${i.scope}`, i.scope === 'global' ? 'Your global subagents' : "This project's subagents"]
   return [i.id, readable(i.name)]
 }
 
+/** Scopes nothing can change. */
 export const locked = (s: { scope: Scope }) => s.scope === 'fixed' || s.scope === 'rest'
+/** Claude Code offers no switch for this, for example a server the Claude app adds. */
+export const noSwitch = (s: Source) => !s.items.some((i) => i.switch && i.switch.choices.length > 0)
 
 /** A connector with no name is recorded under a long id. */
-const readable = (name: string) => (/^[0-9a-f]{8}[-_ ][0-9a-f]{4}/.test(name) ? `Unnamed connector (${name.slice(0, 8)})` : name)
+export const readable = (name: string) => (/^[0-9a-f]{8}[-_ ][0-9a-f]{4}/.test(name) ? `Unnamed connector (${name.slice(0, 8)})` : name)
 
 const cache = new WeakMap<Project, Source[]>()
 
@@ -134,65 +195,78 @@ export function layersOf(p: Project): Layer[] {
   return [...map.values()].sort((a, b) => SCOPE_ORDER.indexOf(a.scope) - SCOPE_ORDER.indexOf(b.scope) || b.tokens - a.tokens)
 }
 
-/** Switched-off source ids per project id. */
-export type Off = Readonly<Record<string, readonly string[]>>
-export const isOff = (off: Off, projectId: string, sourceId: string) => off[projectId]?.includes(sourceId) ?? false
+export const liveItem = (i: Item, p: Project, d: Drafts) => (i.switch ? cost(i.tokens, i.name, stateOf(i.switch, p.id, d)) : i.tokens)
+/** Tokens a source still adds with these choices. */
+export const live = (s: Source, p: Project, d: Drafts) => (s.items.length === 0 ? s.tokens : s.items.reduce((n, i) => n + liveItem(i, p, d), 0))
+export const isOn = (s: Source, p: Project, d: Drafts) => s.items.length === 0 || s.items.some((i) => !i.switch || loads(stateOf(i.switch, p.id, d)))
 
-export interface Totals { now: number; after: number; saved: number; byScope: Record<Scope, number> }
+/** Switches sources in one project, and only there. */
+export function flip(d: Drafts, p: Project, sources: readonly Source[], on: boolean): Drafts {
+  return sources.flatMap((s) => s.items).reduce((all, i) => (i.switch ? flipOne(all, p.id, i.switch, on) : all), d)
+}
 
-/** Only startup sources change the startup total. */
-export function totals(p: Project, off: Off): Totals {
+export interface Totals { now: number; after: number; saved: number; byScope: Record<Scope, number>; unknown: number }
+
+/** Only startup sources change the startup total. `unknown` counts things switched on that the last session did not have. */
+export function totals(p: Project, d: Drafts): Totals {
   const byScope: Record<Scope, number> = { global: 0, project: 0, fixed: 0, rest: 0 }
   let saved = 0
   for (const s of startupSources(p)) {
-    if (!locked(s) && isOff(off, p.id, s.id)) saved += s.tokens
-    else byScope[s.scope] += s.tokens
+    const n = live(s, p, d)
+    byScope[s.scope] += n
+    saved += s.tokens - n
   }
-  return { now: p.start_tokens, after: p.start_tokens - saved, saved, byScope }
+  const seen = new Set(p.items.flatMap((i) => (i.switch ? [refId(i.switch)] : [])))
+  const unknown = Object.entries(d[p.id] ?? {}).filter(([id, s]) => loads(s) && !seen.has(id)).length
+  return { now: p.start_tokens, after: p.start_tokens - saved, saved, byScope, unknown }
 }
 
 /** Tools that load here with no use found. Only tools: for the rest, use cannot be observed. */
-export const idle = (p: Project) => startupSources(p).filter((s) => s.family === 'tools' && s.used === 0)
+export const idle = (p: Project) => startupSources(p).filter((s) => s.family === 'tools' && s.used === 0 && !noSwitch(s))
 export const sum = (xs: readonly Source[]) => xs.reduce((n, s) => n + s.tokens, 0)
-
-export type Choice = 'everywhere' | 'only' | 'off'
-const without = (off: Off, projectId: string, sourceId: string) => (off[projectId] ?? []).filter((x) => x !== sourceId)
-
-/** The other projects that load this too. With none, "everywhere" and "only here" mean the same. */
-export const othersWith = (ps: readonly Project[], here: string, sourceId: string) =>
-  ps.filter((p) => p.id !== here && sourcesOf(p).some((s) => s.id === sourceId))
-
-export function choiceOf(off: Off, ps: readonly Project[], here: string, sourceId: string): Choice {
-  if (isOff(off, here, sourceId)) return 'off'
-  const others = othersWith(ps, here, sourceId)
-  return others.length > 0 && others.every((p) => isOff(off, p.id, sourceId)) ? 'only' : 'everywhere'
-}
-
-/** `everywhere` and `only` also decide for the other projects; `off` touches this project alone. */
-export function choose(off: Off, ps: readonly Project[], here: string, sourceIds: readonly string[], choice: Choice): Off {
-  const next: Record<string, readonly string[]> = { ...off }
-  for (const id of sourceIds) {
-    if (choice === 'off') {
-      next[here] = [...without(next, here, id), id]
-      continue
-    }
-    for (const p of ps) {
-      if (!sourcesOf(p).some((s) => s.id === id)) continue
-      const rest = without(next, p.id, id)
-      next[p.id] = choice === 'only' && p.id !== here ? [...rest, id] : rest
-    }
-  }
-  return next
-}
-
-/** One project only: the plain on/off switch. */
-export function flip(off: Off, here: string, sourceIds: readonly string[], on: boolean): Off {
-  const rest = (off[here] ?? []).filter((x) => !sourceIds.includes(x))
-  return { ...off, [here]: on ? rest : [...rest, ...sourceIds] }
-}
 
 export const k = (n: number): string => n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` : (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
+
+export type Kinds = 'skill' | 'agent' | 'plugin' | 'connector' | 'mcp' | 'instructions' | 'memory' | 'hook'
+export interface Entry {
+  kind: Kinds
+  scope: 'global' | 'project'
+  builtin: boolean
+  when: When
+  name: string
+  note: string
+  tokens: number
+  used: number | null
+  last_used: number | null
+  switch: Switch | null
+  why: string | null
+}
+export interface Session { id: string; start_tokens: number | null; claude_version: string | null; file_bytes: number; file_modified: number }
+export interface Change { id: number; applied_at: number; undone: boolean; items: (Ref & { before: State; after: State })[] }
+export interface Setup {
+  id: string
+  path: string
+  settings_file: string
+  /** Folders of the same repository, which share this setup. */
+  shared_with: string[]
+  servers_shared_with: string[]
+  entries: Entry[]
+  hooks: Switch
+  memory: Switch
+  sessions: Session[]
+  history: Change[]
+}
+
+/** A name a person recognises for one switch. */
+export function refName(r: Ref): string {
+  if (r.control === 'memory') return 'Project memory'
+  if (r.control === 'hooks') return 'All hooks'
+  if (r.control === 'plugin') return `${r.key.split('@')[0]} plugin`
+  if (r.control === 'instructions') return r.key.split('/').slice(-2).join('/')
+  return r.key.replace(/^claude\.ai /, '')
+}
+export const STATE_LABEL: Record<State, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off' }
 
 /** What the screen may honestly say about use. Helper sessions are not read. */
 export function useText(s: Source, p: Project): string {

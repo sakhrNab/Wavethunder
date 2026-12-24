@@ -1,8 +1,8 @@
 /** A, The Strike: a bolt falls through everything that loads and lands on the project. */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, type Layer, type Project, SCOPE_LABEL, hookLevels, k, layersOf, locked, repeatingHooks } from './model'
-import { Switch } from './ui/controls'
+import { FAMILY_LABEL, type Layer, type Project, SCOPE_LABEL, hookLevels, k, layersOf, locked, noSwitch, repeatingHooks } from './model'
+import { Locked, Switch } from './ui/controls'
 import { type Lever, PreviewLine, ScopeBar, SourceList, UnusedAction, hookCost, hookText, unusedText, useLever } from './ui/parts'
 import './strike.css'
 
@@ -82,8 +82,8 @@ function Storm({ project, layers, lever, max, picked, pick, name }: { project: P
     return () => watch.disconnect()
   }, [])
   const rowH = (box.h - GROUND) / layers.length
-  const live = (l: Layer) => l.sources.reduce((n, s) => n + (lever.on(s.id) ? s.tokens : 0), 0)
-  const wasted = (l: Layer) => l.sources.reduce((n, s) => n + (lever.on(s.id) && s.family === 'tools' && s.used === 0 ? s.tokens : 0), 0)
+  const live = (l: Layer) => l.sources.reduce((n, s) => n + lever.live(s), 0)
+  const wasted = (l: Layer) => l.sources.reduce((n, s) => n + (s.family === 'tools' && s.used === 0 && !noSwitch(s) ? lever.live(s) : 0), 0)
   const switchable = layers.reduce((n, l) => n + l.tokens, 0) || 1
   const cost = hookCost(project)
   let carried = 0
@@ -115,16 +115,17 @@ function Storm({ project, layers, lever, max, picked, pick, name }: { project: P
       )}
       <ol className="layers" style={{ bottom: GROUND }}>
         {layers.map((l, i) => {
-          const ids = l.sources.map((s) => s.id)
           const on = live(l) > 0
+          const canSwitch = l.sources.filter((s) => !noSwitch(s))
+          const anyOn = canSwitch.some((s) => lever.on(s))
           return (
             <li key={l.id} className={`${l.family}${picked === l.id ? ' picked' : ''}${on ? '' : ' off'}`} style={{ '--i': i } as React.CSSProperties}>
               <button type="button" className="layer" aria-pressed={picked === l.id} onClick={() => pick(l.id)}>
-                <span className="layer-name"><small>{SCOPE_LABEL[l.scope]}</small><b>{FAMILY_LABEL[l.family]}</b></span>
+                <span className="layer-name"><small>{l.scope === 'global' ? 'From global' : 'Only here'}</small><b>{FAMILY_LABEL[l.family]}</b></span>
                 <span className="layer-bar"><i style={{ width: `${((live(l) - wasted(l)) / max) * 100}%` }} /><i className="unused-part" style={{ width: `${(wasted(l) / max) * 100}%` }} /></span>
                 <span className="layer-size">{k(live(l))}</span>
               </button>
-              <Switch on={on} label={`All ${FAMILY_LABEL[l.family]}, ${SCOPE_LABEL[l.scope]}`} onChange={(v) => lever.apply(lever.flipped(ids, v))} onPreview={(s) => lever.preview(s ? lever.flipped(ids, !on) : null)} />
+              {canSwitch.length === 0 ? <Locked label="No switch" /> : <Switch on={anyOn} label={`All ${FAMILY_LABEL[l.family]}, ${SCOPE_LABEL[l.scope]}`} onChange={(v) => lever.apply(lever.flipped(canSwitch, v))} onPreview={(s) => lever.preview(s ? lever.flipped(canSwitch, !anyOn) : null)} />}
             </li>
           )
         })}
@@ -155,13 +156,13 @@ export function Startup(props: ScreenProps) {
   return (
     <main className="strike">
       <section className="story">
-        <h1><em>{k(lever.now.after)} tokens</em> before you type</h1>
+        <h1><em>{k(lever.now.after)} tokens</em> before you type{lever.now.after !== lever.today.after && ', once applied'}</h1>
         <p className="lead">{unusedText(lever, project)}</p>
         <UnusedAction lever={lever} project={project} />
         <ScopeBar lever={lever} />
         <PreviewLine lever={lever} />
         <div className="inside">
-          <h2>{after ? 'Hooks that repeat' : `${FAMILY_LABEL[layer.family]}, ${SCOPE_LABEL[layer.scope].toLowerCase()}`}</h2>
+          <h2>{after ? 'Hooks that repeat' : `${FAMILY_LABEL[layer.family]}, ${layer.scope === 'global' ? 'from global' : 'only here'}`}</h2>
           {after && repeatingHooks(project).length === 0
             ? <p className="lead">No hook added text after the start in the session measured.</p>
             : <SourceList key={after ? 'after' : layer.id} sources={after ? repeatingHooks(project) : layer.sources} project={project} lever={lever} scale={after || locked(layer) ? undefined : max} />}
