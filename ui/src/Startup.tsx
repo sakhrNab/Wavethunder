@@ -1,5 +1,5 @@
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, SCOPE_LABEL, flip, isOff, k, layersOf, totals, useText } from './model'
+import { FAMILY_LABEL, SCOPE_LABEL, flip, isOff, k, layersOf, locked, totals, useText } from './model'
 import { Locked, Switch } from './ui/controls'
 
 /** The plain version. The three mockup branches replace this file. */
@@ -14,7 +14,7 @@ export function Startup({ project, names, off, setOff }: ScreenProps) {
           {l.sources.map((s) => (
             <p key={s.id}>
               <span>{s.name}</span><span>{useText(s, project)}</span><b>{k(s.tokens)}</b>
-              {s.scope === 'fixed' ? <Locked /> : <Switch on={!isOff(off, project.id, s.id)} label={s.name} onChange={(on) => setOff(flip(off, project.id, [s.id], on))} />}
+              {locked(s) ? <Locked /> : <Switch on={!isOff(off, project.id, s.id)} label={s.name} onChange={(on) => setOff(flip(off, project.id, [s.id], on))} />}
             </p>
           ))}
         </section>

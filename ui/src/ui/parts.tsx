@@ -1,8 +1,8 @@
 /** Pieces every Startup look shares: the preview logic, the scope bar and the source list. */
 import { useState } from 'react'
 import type { ScreenProps } from '../App'
-import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, hookLevels, idle, isOff, k, othersWith, plural, sum, totals, useText } from '../model'
-import { Icon, Locked, Segmented, Switch } from './controls'
+import { type Choice, type Off, type Project, SCOPE_LABEL, type Scope, type Source, choiceOf, choose, flip, hookLevels, idle, isOff, k, locked, othersWith, plural, sum, totals, useText } from '../model'
+import { Button, Icon, Locked, Segmented, Switch } from './controls'
 import './parts.css'
 
 export function useLever({ project, projects, off, setOff }: ScreenProps) {
@@ -14,6 +14,7 @@ export function useLever({ project, projects, off, setOff }: ScreenProps) {
     next: ghost && totals(project, ghost),
     unused,
     unusedTokens: sum(unused),
+    ghost,
     preview: setGhost,
     apply: (n: Off) => { setGhost(null); setOff(n) },
     on: (id: string) => !isOff(off, project.id, id),
@@ -55,7 +56,21 @@ export const PreviewLine = ({ lever }: { lever: Lever }) => {
   )
 }
 
-const SCOPES: Scope[] = ['global', 'project', 'fixed']
+const SCOPES: Scope[] = ['global', 'project', 'fixed', 'rest']
+
+/** Fewer sessions than this is too little evidence to push a switch. */
+const ENOUGH = 10
+export function UnusedAction({ lever, project, verb = 'Switch' }: { lever: Lever; project: Project; verb?: string }) {
+  const ids = lever.unused.map((s) => s.id)
+  if (ids.length === 0) return null
+  const sure = project.use_sessions >= ENOUGH
+  return (
+    <span className="wt-act" onPointerEnter={() => lever.preview(lever.flipped(ids, false))} onPointerLeave={() => lever.preview(null)}>
+      <Button variant={sure ? 'primary' : 'quiet'} onClick={() => lever.apply(lever.flipped(ids, false))}>{verb} {ids.length === 1 ? 'it' : `these ${ids.length}`} off here, save {k(lever.unusedTokens)}</Button>
+      {!sure && <small>Only {plural(project.use_sessions, 'session')} to go on. Check the list first.</small>}
+    </span>
+  )
+}
 export function ScopeBar({ lever }: { lever: Lever }) {
   const t = lever.next ?? lever.now
   return (
@@ -70,21 +85,22 @@ export function ScopeBar({ lever }: { lever: Lever }) {
   )
 }
 
+const unusedTool = (s: Source) => s.family === 'tools' && s.used === 0
 const CHOICES = [{ value: 'everywhere', label: 'On everywhere' }, { value: 'only', label: 'Only here' }, { value: 'off', label: 'Off here' }] as const
 
 function Row({ s, max, project, lever }: { s: Source; max: number; project: Project; lever: Lever }) {
   const [open, setOpen] = useState(false)
-  const on = s.scope === 'fixed' || lever.on(s.id)
+  const on = locked(s) || lever.on(s.id)
   const each = s.when === 'startup' ? '' : s.when === 'message' ? ' each message' : ' each tool call'
   return (
-    <li className={`wt-source ${s.family}${on ? '' : ' off'}`}>
+    <li className={`wt-source ${s.family}${on ? '' : ' off'}${unusedTool(s) ? ' idle' : ''}`}>
       <button type="button" className="wt-source-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="wt-source-name">{s.name}<Icon name="chevron" size={14} /></span>
         <span className="wt-source-size">{k(s.tokens)}{each}</span>
         <span className="wt-source-bar"><i style={{ width: `${Math.max(1, (s.tokens / max) * 100)}%` }} /></span>
         <span className="wt-source-use">{useText(s, project)}</span>
       </button>
-      {s.scope === 'fixed'
+      {locked(s)
         ? <Locked />
         : <Switch on={on} label={`${s.name} in this project`} onChange={(v) => lever.apply(lever.flipped([s.id], v))} onPreview={(show) => lever.preview(show ? lever.flipped([s.id], !on) : null)} />}
       {open && (
@@ -94,7 +110,8 @@ function Row({ s, max, project, lever }: { s: Source; max: number; project: Proj
           {s.family === 'hooks' && <p>Some hooks protect you, for example by blocking dangerous commands. Check what this one does before you switch it off.</p>}
           {s.family === 'tools' && <p>{s.items[0]?.count ? `Lists ${plural(s.items[0].count, 'tool')}. ` : ''}When it is off, those tools are not available here.</p>}
           {s.family === 'rules' && <p>{s.items[0]?.kind === 'memory' ? 'What Claude remembers about this project.' : 'Claude follows these instructions from the first message.'}</p>}
-          {s.scope === 'fixed' && <p>Part of Claude Code, plus your first message. It cannot be switched off.</p>}
+          {s.scope === 'fixed' && <p>Part of Claude Code. It cannot be switched off.</p>}
+          {s.scope === 'rest' && <p>The measured start minus everything listed. It includes Claude Code's own tool definitions and your first message.</p>}
           {s.items.length > 1 && <ul>{[...s.items].sort((a, b) => b.tokens - a.tokens).map((i) => <li key={i.id}><span>{i.name}</span><span>{k(i.tokens)}</span></li>)}</ul>}
         </div>
       )}
@@ -102,7 +119,9 @@ function Row({ s, max, project, lever }: { s: Source; max: number; project: Proj
   )
 }
 
-export function SourceList({ sources, project, lever }: { sources: readonly Source[]; project: Project; lever: Lever }) {
-  const max = Math.max(1, ...sources.map((s) => s.tokens))
-  return <ul className="wt-sources">{sources.map((s) => <Row key={s.id} s={s} max={max} project={project} lever={lever} />)}</ul>
+/** Items with no use found come first. `scale` lets a list share its bars with the picture beside it. */
+export function SourceList({ sources, project, lever, scale }: { sources: readonly Source[]; project: Project; lever: Lever; scale?: number }) {
+  const max = scale ?? Math.max(1, ...sources.map((s) => s.tokens))
+  const sorted = [...sources].sort((a, b) => Number(unusedTool(b)) - Number(unusedTool(a)) || b.tokens - a.tokens)
+  return <ul className="wt-sources">{sorted.map((s) => <Row key={s.id} s={s} max={max} project={project} lever={lever} />)}</ul>
 }

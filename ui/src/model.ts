@@ -1,5 +1,6 @@
 export type Kind = 'connector' | 'mcp' | 'skill' | 'agent' | 'instructions' | 'memory' | 'hook' | 'system'
-export type Scope = 'fixed' | 'global' | 'project'
+/** `rest` is the measured start minus everything the session log lists. It is never called fixed. */
+export type Scope = 'fixed' | 'global' | 'project' | 'rest'
 export type When = 'startup' | 'message' | 'tool'
 
 export interface Item {
@@ -46,7 +47,7 @@ export const FAMILY_LABEL: Record<Family, string> = {
   hooks: 'Hooks',
   core: 'Claude Code itself',
 }
-export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Fixed' }
+export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Fixed', rest: 'Not itemised' }
 
 const familyOf = (i: Item): Family => {
   if (i.scope === 'fixed') return 'core'
@@ -74,12 +75,17 @@ const bundle = (i: Item): [string, string] => {
   if (i.scope === 'fixed') return ['fixed', FAMILY_LABEL.core]
   if (i.kind === 'skill') return [`skills:${i.scope}`, i.scope === 'global' ? 'Your global skills' : "This project's skills"]
   if (i.kind === 'agent') return [`agents:${i.scope}`, i.scope === 'global' ? 'Your global subagents' : "This project's subagents"]
-  return [i.id, i.name]
+  return [i.id, readable(i.name)]
 }
+
+export const locked = (s: { scope: Scope }) => s.scope === 'fixed' || s.scope === 'rest'
+
+/** A connector with no name is recorded under a long id. */
+const readable = (name: string) => (/^[0-9a-f]{8}[-_ ][0-9a-f]{4}/.test(name) ? `Unnamed connector (${name.slice(0, 8)})` : name)
 
 const cache = new WeakMap<Project, Source[]>()
 
-/** All sources, largest first. The fixed one also holds the part no record explains. */
+/** All sources, largest first, plus the part no record explains. */
 export function sourcesOf(p: Project): Source[] {
   const hit = cache.get(p)
   if (hit) return hit
@@ -95,7 +101,7 @@ export function sourcesOf(p: Project): Source[] {
     s.items.push(i)
     if (i.used !== null && i.scope !== 'fixed') s.used = (s.used ?? 0) + i.used
   }
-  get('fixed', FAMILY_LABEL.core, { scope: 'fixed', when: 'startup' }, 'core').tokens += Math.max(0, p.unexplained_tokens)
+  if (p.unexplained_tokens > 0) get('rest', SCOPE_LABEL.rest, { scope: 'rest', when: 'startup' }, 'core').tokens = p.unexplained_tokens
   const out = [...map.values()].sort((a, b) => b.tokens - a.tokens)
   cache.set(p, out)
   return out
@@ -114,7 +120,7 @@ export const repeatingHooks = (p: Project) => sourcesOf(p).filter((s) => s.when 
 
 /** Sources that share a scope and a family: the level people think at first. */
 export interface Layer { id: string; scope: Scope; family: Family; tokens: number; sources: Source[] }
-const SCOPE_ORDER: Scope[] = ['fixed', 'global', 'project']
+const SCOPE_ORDER: Scope[] = ['rest', 'fixed', 'global', 'project']
 
 export function layersOf(p: Project): Layer[] {
   const map = new Map<string, Layer>()
@@ -136,10 +142,10 @@ export interface Totals { now: number; after: number; saved: number; byScope: Re
 
 /** Only startup sources change the startup total. */
 export function totals(p: Project, off: Off): Totals {
-  const byScope: Record<Scope, number> = { global: 0, project: 0, fixed: 0 }
+  const byScope: Record<Scope, number> = { global: 0, project: 0, fixed: 0, rest: 0 }
   let saved = 0
   for (const s of startupSources(p)) {
-    if (s.scope !== 'fixed' && isOff(off, p.id, s.id)) saved += s.tokens
+    if (!locked(s) && isOff(off, p.id, s.id)) saved += s.tokens
     else byScope[s.scope] += s.tokens
   }
   return { now: p.start_tokens, after: p.start_tokens - saved, saved, byScope }
@@ -191,6 +197,7 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 /** What the screen may honestly say about use. Helper sessions are not read. */
 export function useText(s: Source, p: Project): string {
   if (s.scope === 'fixed') return 'Always loads'
+  if (s.scope === 'rest') return 'Measured, but not listed in the session log'
   if (s.used === null) return 'Use cannot be measured'
   if (s.used === 0) return `No use found in ${plural(p.use_sessions, 'session')}`
   return `Used ${plural(s.used, 'time')} in ${plural(p.use_sessions, 'session')}`

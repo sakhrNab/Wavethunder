@@ -13,7 +13,7 @@ test('switching off a startup source lowers the total, a repeating hook does not
 })
 
 test('the fixed part can never be switched off', () => {
-  expect(totals(project([]), { p: ['fixed'] })).toMatchObject({ saved: 0, byScope: { fixed: 500 } })
+  expect(totals(project([]), { p: ['fixed', 'rest'] })).toMatchObject({ saved: 0, byScope: { fixed: 0, rest: 500 } })
 })
 
 test('skills are one source, and unknown use is never reported as zero', () => {
@@ -27,10 +27,15 @@ test('skills are one source, and unknown use is never reported as zero', () => {
   expect(idle(p)).toEqual([])
 })
 
+test('a connector known only by its id gets a readable name', () => {
+  const p = project([item({ id: 'u', name: '1a59c906-04da-4f00-9a11-000000000000' })])
+  expect(sourcesOf(p).some((s) => s.name === 'Unnamed connector (1a59c906)')).toBe(true)
+})
+
 test('layers run from fixed to global to this project and lose no tokens', () => {
   const p = project([item({ id: 'a' }), item({ id: 'b', scope: 'project' }), item({ id: 'c', kind: 'skill' })])
   const l = layersOf(p)
-  expect(l.map((x) => x.scope)).toEqual(['fixed', 'global', 'global', 'project'])
+  expect(l.map((x) => x.scope)).toEqual(['rest', 'global', 'global', 'project'])
   expect(l.reduce((n, x) => n + x.tokens, 0)).toBe(800)
 })
 
