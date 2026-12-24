@@ -216,7 +216,8 @@ export function wayBack(v: Version, all: readonly Version[], next: number | null
   let { turns } = rootOf(v, all)
   let last = v
   for (let by = takenBy(v, all); by; by = takenBy(by, all)) { last = by; turns++ }
-  return { label: `${turns % 2 ? 'Redo' : 'Undo'}${each}`, how: 'only', id: last.id }
+  // Turned around twice it would say Undo, but what is not in use has nothing to undo.
+  return { label: turns % 2 ? `Redo${each}` : counts(v, all) ? `Undo${each}` : USE, how: 'only', id: last.id }
 }
 /** The change a version is really about, and how often it was turned around on the way: once is undone, twice put back. */
 export function rootOf(v: Version, all: readonly Version[]): { root: Version; turns: number } {
@@ -481,4 +482,32 @@ export function labels(ps: readonly Project[]): Map<string, string> {
   const n = new Map<string, number>()
   for (const p of ps) n.set(p.name, (n.get(p.name) ?? 0) + 1)
   return new Map(ps.map((p) => [p.id, n.get(p.name)! > 1 ? `${p.name} (${p.path.split('/').at(-2) ?? ''})` : p.name]))
+}
+
+/** What a line about a setting has to know: what is set where, and what a thing weighs. */
+export interface Ground {
+  set: SetMap
+  /** The most a switch weighs in any project, or what it weighed in the last session of this one. */
+  size: (ref: string, project?: string) => number
+}
+export function groundOf(projects: readonly Project[], set: SetMap): Ground {
+  const sizes = new Map<string, number>()
+  const own = new Map<string, Map<string, number>>()
+  for (const p of projects) {
+    const mine = new Map<string, number>()
+    own.set(p.id, mine)
+    for (const i of p.items) if (i.switch && i.when === 'startup') mine.set(refId(i.switch), (mine.get(refId(i.switch)) ?? 0) + i.tokens)
+    for (const [ref, n] of mine) sizes.set(ref, Math.max(sizes.get(ref) ?? 0, n))
+  }
+  return { set, size: (ref, project) => (project !== undefined && own.has(project) ? own.get(project)!.get(ref) : sizes.get(ref)) ?? 0 }
+}
+/** What one change of a setting weighs at a start there, before and after. No number where nothing is known or nothing changes.
+ *  What goes off can only save what this project loaded last time. What comes on is measured where it did load. */
+export function weights(ground: Ground, setup: string | null, ref: string, [a, b]: readonly [State, State], past: boolean): { was?: number; now?: number } {
+  if (a === b) return {}
+  const most = ground.size(ref)
+  const off = !past && setup !== null && loads(a) && !loads(b) ? ground.size(ref, setup) : most
+  const some = (s: State, n: number) => { const x = cost(n, refName(parseRef(ref)), s); return x > 0 ? x : undefined }
+  const [was, now] = [some(a, off), some(b, most)]
+  return { ...(was ? { was } : {}), ...(now ? { now } : {}) }
 }

@@ -1,10 +1,10 @@
 /** Changes, told the same way on every page: a setting, a text, or what a session loaded, in red and green. */
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
 import { compare, useTimeline } from './api'
-import { type Drafts, type Entry, GLOBAL, type Lane, type Project, type Ref, type Seen, type SetMap, type State, type Switch as Sw, type Target, type Version, type Net, STATE_LABEL, flipOne, forgetOne, inProject, k, loads, ownState, parseRef, readable, refId, refName, stateOf, stateWord } from './model'
+import { type Drafts, type Entry, type Ground, type Lane, type Net, type Project, type Ref, type Seen, type State, type Switch as Sw, type Target, type Version, GLOBAL, flipOne, forgetOne, inProject, k, loads, ownState, parseRef, readable, refId, refName, stateOf, stateWord, weights } from './model'
 import { iconOf, kindOf } from './kinds'
-import { dayOf, daysOf } from './story'
+import { dayOf, daysOf, stopsOf } from './story'
 import { Button, Icon, Switch } from './ui/controls'
 import { Diff, type DiffRow, TextDiff } from './ui/diff'
 
@@ -58,17 +58,25 @@ const standing = (t: Seen, { ids, info, projects, drafts, set }: TurnProps) => i
   return [{ id, s: n, on: loads(stateOf(n, id, drafts)), waits: drafts[id]?.[refId(n)] !== undefined }]
 })
 
-/** The way back for one line: Undo while things stand as the line says, Redo once a choice against it waits. */
-export function Turn({ t, came, ...props }: { t: Seen; came: boolean } & TurnProps) {
+/** Gone from what loads, but nobody switched it off: some sessions load less. `later`: it loaded again since. */
+const asleep = (t: Seen, later: boolean, props: TurnProps) => { const all = standing(t, props); return !later && all.length > 0 && all.every((x) => x.on && !x.waits) }
+/** Splits what is gone into what really went and what only did not load. */
+export function parted(gone: readonly number[], things: readonly Seen[], later: (i: number) => boolean, props: TurnProps) {
+  const quiet = gone.filter((i) => asleep(things[i]!, later(i), props))
+  return { gone: gone.filter((i) => !quiet.includes(i)), quiet }
+}
+
+/** The way back for one line: Undo while things stand as the line says, Redo once a choice against it waits, else why not. */
+function turnOf(t: Seen, came: boolean, later: boolean, props: TurnProps): { why: string; act: ReactNode } {
   const { drafts, setDrafts, info, ids, names } = props
   const all = standing(t, props)
   const where = ids.length === 1 ? names.get(ids[0]!) : `${ids.length} projects`
   const as = all.filter((x) => x.on === came)
-  if (all.length === 0) return <small>{t.kind === 'hook' ? 'Only with all hooks' : t.kind === 'memory' ? 'Only with all memory' : 'No switch'}</small>
-  if (as.length > 0) return <Button icon="undo" label={`Undo: switch ${info.label(t)} ${came ? 'off' : 'on'} in ${where}`} onClick={() => setDrafts(as.reduce((d, x) => flipOne(d, x.id, x.s, !came), drafts))}>Undo</Button>
+  if (all.length === 0) return { why: t.kind === 'hook' ? 'only with all hooks' : t.kind === 'memory' ? 'only with all memory' : 'no switch', act: null }
+  if (as.length > 0) return { why: '', act: <Button icon="undo" label={`Undo: switch ${info.label(t)} ${came ? 'off' : 'on'} in ${where}`} onClick={() => setDrafts(as.reduce((d, x) => flipOne(d, x.id, x.s, !came), drafts))}>Undo</Button> }
   const waits = all.filter((x) => x.waits)
-  if (waits.length > 0) return <><small className="yours">Waiting</small><Button icon="redo" label={`Redo: leave ${info.label(t)} ${came ? 'on' : 'off'} in ${where}`} onClick={() => setDrafts(waits.reduce((d, x) => forgetOne(d, x.id, refId(x.s)), drafts))}>Redo</Button></>
-  return <small>{came ? 'Off by now' : 'Still switched on'}</small>
+  if (waits.length > 0) return { why: '', act: <><small className="yours">Waiting</small><Button icon="redo" label={`Redo: leave ${info.label(t)} ${came ? 'on' : 'off'} in ${where}`} onClick={() => setDrafts(waits.reduce((d, x) => forgetOne(d, x.id, refId(x.s)), drafts))}>Redo</Button></> }
+  return { why: came ? 'off by now' : later ? 'on again since' : 'still switched on', act: null }
 }
 
 /** The same for all lines of one stop. */
@@ -83,16 +91,66 @@ export function TurnAll({ came, gone, ...props }: { came: readonly Seen[]; gone:
   return null
 }
 
-/** Things that came and went, the largest first. */
-export function thingRows(gone: readonly number[], came: readonly number[], things: readonly Seen[], info: Known, open: (t: Seen) => void, side: (t: Seen, came: boolean) => ReactNode, tag?: (thing: number, came: boolean) => string): DiffRow[] {
-  const row = (kind: 'gone' | 'new') => (i: number): DiffRow => {
+interface ThingProps extends TurnProps { gone: readonly number[]; came: readonly number[]; things: readonly Seen[]; label: string; most: number; open: (t: Seen) => void; /** It loaded again in the newest session. */ later: (thing: number) => boolean; tag?: (thing: number, came: boolean) => string }
+/** Things that came and went, the largest first. What only did not load is folded away. */
+export function ThingDiff({ gone, came, things, label, most, open, later, tag, ...props }: ThingProps) {
+  const { info } = props
+  const size = (i: number) => info.sizes.get(things[i]!.item) ?? 0
+  const row = (kind: DiffRow['kind']) => (i: number): DiffRow => {
     const t = things[i]!
-    const n = info.sizes.get(t.item) ?? 0
-    const more = tag?.(i, kind === 'new')
-    return { kind, text: <><Mark kind={t.kind as Entry['kind']} /><button type="button" onClick={() => open(t)}>{info.label(t)}</button><small>{NOUN[t.kind]}{more && `, ${more}`}</small></>, side: <>{n > 0 && <span className="row-size">{k(n)}</span>}<span className="row-turn">{side(t, kind === 'new')}</span></> }
+    const on = kind === 'new'
+    const { why, act } = turnOf(t, on, later(i), props)
+    const note = [NOUN[t.kind], tag?.(i, on), kind === 'same' ? '' : why].filter(Boolean).join(', ')
+    return { kind, size: size(i) > 0 && k(size(i)), text: <><Mark kind={t.kind as Entry['kind']} /><button type="button" onClick={() => open(t)}>{info.label(t)}</button><small>{note}</small></>, side: act }
   }
-  const heavy = (list: readonly number[]) => [...list].sort((a, b) => (info.sizes.get(things[b]!.item) ?? 0) - (info.sizes.get(things[a]!.item) ?? 0))
-  return [...heavy(gone).map(row('gone')), ...heavy(came).map(row('new'))]
+  const heavy = (list: readonly number[]) => [...list].sort((a, b) => size(b) - size(a))
+  const { gone: really, quiet } = parted(gone, things, later, props)
+  return <Diff both most={most} label={label} rows={[...heavy(really).map(row('gone')), ...heavy(came).map(row('new'))]} calm={{ label: `${quiet.length} did not load, still switched on`, rows: heavy(quiet).map(row('same')) }} />
+}
+
+const NEWS = 7 * 86_400
+export interface News { day: number; came: boolean; t: Seen }
+/** What came or went on the last day something changed here, for the lists of things. Older than a week is no news. */
+export function useNews(project: Project, projects: readonly Project[], version: number): (e: Entry) => News | undefined {
+  const { data } = useTimeline(version)
+  return useMemo(() => {
+    const lane = data?.projects.find((l) => l.id === project.id)
+    const stop = lane && stopsOf(lane, new Set()).find((s) => s.came.length + s.gone.length > 0)
+    if (!data || !stop || stop.first || stop.day < Date.now() / 1000 - NEWS) return () => undefined
+    const info = known(projects)
+    const list = [...stop.came.map((i) => ({ t: data.things[i]!, came: true })), ...stop.gone.map((i) => ({ t: data.things[i]!, came: false }))].map((x) => { const s = info.switches.get(x.t.item); return { ...x, day: stop.day, ref: s ? refId(s) : '' } })
+    return (e: Entry) => list.find((x) => x.t.kind === e.kind && (x.t.name === e.name || (e.switch && e.kind !== 'hook' && e.kind !== 'memory' && x.ref === refId(e.switch))))
+  }, [data, project, projects])
+}
+
+/** What a line about a setting has to know: what is set where, and what a thing weighs. */
+const GroundOf = createContext<Ground>({ set: {}, size: () => 0 })
+export const GroundProvider = GroundOf.Provider
+export const useGround = () => useContext(GroundOf)
+
+interface Step { setup: string | null; ref: string; was: State; now: State; /** It happened, or it will. */ past: boolean; /** Said behind the name, where the lines speak of several places. */ place?: string; /** Nothing but the place is said, in the panel of the thing itself. */ bare?: boolean; act?: ReactNode }
+/** One setting. A switch is one line: red when the thing goes off, green when it comes on. Two ways of loading need both. */
+function settingRows({ setup, ref, was, now, past, place, bare, act }: Step, ground: Ground): DiffRow[] {
+  const r = parseRef(ref)
+  const up = ground.set[GLOBAL]?.find((x) => refId(x) === ref)?.state ?? 'inherit'
+  const base: State = r.control === 'plugin' ? 'off' : 'on'
+  const real = (s: State) => stateOf({ ...r, own: s, inherited: setup === GLOBAL || up === 'inherit' ? base : up, shared: false, choices: [] }, setup ?? GLOBAL, {})
+  const [a, b] = [real(was), real(now)]
+  const weight = weights(ground, setup, ref, [a, b], past)
+  const shown = (n: number | undefined) => n !== undefined && k(n)
+  const name = bare ? null : <><Mark kind={KIND_OF[r.control]} />{refName(r)}</>
+  const at = place ? ` ${setup === GLOBAL ? 'globally' : `in ${place}`}` : ''
+  const say = (words: string) => (bare ? words[0]!.toUpperCase() + words.slice(1) : <small>{words}</small>)
+  if (loads(a) !== loads(b)) {
+    const on = loads(b)
+    const word = b === 'manual' ? 'only when you type it' : on ? (past ? 'came on' : 'goes on') : past ? 'went off' : 'goes off'
+    const more = b === 'name' ? ', name only' : on && now === 'inherit' && setup !== GLOBAL ? ', follows global' : !on && !weight.was && ground.size(ref) > 0 ? ', not loaded last time' : ''
+    return [{ kind: on ? 'new' : 'gone', size: shown(on ? weight.now : weight.was), text: <>{name}{say(`${word}${at}${more}`)}</>, side: act }]
+  }
+  // The same at the start as before: then no line may carry a number, and the new one says what it is good for.
+  const same = a === b
+  const word = (s: State) => (s === 'inherit' ? `${stateWord(setup, s)}${setup === GLOBAL ? '' : `, ${loads(real(s)) ? 'on' : 'off'}`}` : `${stateWord(setup, s)}${same && setup !== GLOBAL ? ', whatever global says' : ''}`)
+  return [{ kind: 'gone', size: shown(weight.was), text: <>{name}{say(`${word(was)}${at}`)}</> }, { kind: 'new', size: shown(weight.now), text: <>{name}{say(`${word(now)}${at}`)}</>, side: act }]
 }
 
 function Texts({ change, only, turned }: { change: number; only?: string | undefined; turned?: boolean | undefined }) {
@@ -109,11 +167,10 @@ function Texts({ change, only, turned }: { change: number; only?: string | undef
 
 /** What one version changed. In the panel of one item only that item is shown. `turned` shows what taking it back does. */
 export function VersionDiff({ v, item, file, turned }: { v: Version; item?: string | undefined; file?: string | undefined; turned?: boolean }) {
+  const ground = useGround()
   const all = item === undefined && file === undefined
-  const rows = v.changes.flatMap((c) => c.items.filter((i) => all || refId(i) === item).flatMap((i): DiffRow[] => {
-    const name = <><Mark kind={KIND_OF[i.control]} />{refName(i)}<small>{c.setup === GLOBAL ? 'Global setup' : c.name}</small></>
-    return [{ kind: 'gone', text: name, side: stateWord(c.setup, turned ? i.after : i.before) }, { kind: 'new', text: name, side: stateWord(c.setup, turned ? i.before : i.after) }]
-  }))
+  const rows = v.changes.flatMap((c) => c.items.filter((i) => all || refId(i) === item).flatMap((i) =>
+    settingRows({ setup: c.setup, ref: refId(i), was: turned ? i.after : i.before, now: turned ? i.before : i.after, past: !turned, place: c.name, bare: !all }, ground)))
   return (
     <div className="changed">
       {rows.length > 0 && <Diff rows={rows} most={24} label={`What version ${v.number} changed`} />}
@@ -123,36 +180,27 @@ export function VersionDiff({ v, item, file, turned }: { v: Version; item?: stri
 }
 
 /** What several versions come to together. */
-export const netRows = (list: readonly Net[]): DiffRow[] => list.flatMap((x): DiffRow[] => {
-  const text = <><Mark kind={x.file ? (/\/memory\//.test(x.file) ? 'memory' : /SKILL\.md$/.test(x.file) ? 'skill' : 'instructions') : KIND_OF[parseRef(x.ref!).control]} />{x.file ?? refName(parseRef(x.ref!))}<small>{x.setup === GLOBAL ? 'Global setup' : x.name}</small></>
-  return [{ kind: 'gone', text, side: x.file ? 'Your text' : stateWord(x.setup, x.now) }, { kind: 'new', text, side: x.file ? 'The text from then' : stateWord(x.setup, x.then) }]
+export const netRows = (list: readonly Net[], ground: Ground): DiffRow[] => list.flatMap((x): DiffRow[] => {
+  if (!x.file) return settingRows({ setup: x.setup, ref: x.ref!, was: x.now, now: x.then, past: false, place: x.name }, ground)
+  const name = (word: string) => <><Mark kind={/\/memory\//.test(x.file!) ? 'memory' : /SKILL\.md$/.test(x.file!) ? 'skill' : 'instructions'} />{x.file}<small>{word}</small></>
+  return [{ kind: 'gone', text: name('your text') }, { kind: 'new', text: name('the text from then') }]
 })
 
 /** What a step from one list of choices to another changes. */
-export function stepRows(from: Drafts, to: Drafts, set: SetMap): DiffRow[] {
+export function stepRows(from: Drafts, to: Drafts, ground: Ground, names: ReadonlyMap<string, string>): DiffRow[] {
   return [...new Set([...Object.keys(from), ...Object.keys(to)])].flatMap((setup) => {
     const [a, b] = [from[setup] ?? {}, to[setup] ?? {}]
-    const refs = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((r) => a[r] !== b[r])
-    const file = (r: string): State => set[setup]?.find((x) => refId(x) === r)?.state ?? 'inherit'
-    return draftRows(setup, Object.fromEntries(refs.map((r) => [r, b[r] ?? file(r)])), { ...set, [setup]: refs.map((r) => ({ ...parseRef(r), state: a[r] ?? file(r) })) }, parseRef)
+    const file = (r: string): State => ground.set[setup]?.find((x) => refId(x) === r)?.state ?? 'inherit'
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((r) => a[r] !== b[r]).flatMap((ref) => settingRows({ setup, ref, was: a[ref] ?? file(ref), now: b[ref] ?? file(ref), past: false, place: names.get(setup) ?? 'global' }, ground))
   })
 }
 
 /** Choices that wait, as they will be written. */
-export function draftRows(setup: string, picks: Readonly<Record<string, State>>, set: SetMap, parse: (id: string) => Ref, forget?: (ref: string) => void): DiffRow[] {
-  return Object.entries(picks).flatMap(([ref, now]): DiffRow[] => {
-    const was = set[setup]?.find((x) => refId(x) === ref)?.state ?? 'inherit'
-    const { control } = parse(ref)
-    const name = <><Mark kind={KIND_OF[control]} />{refName(parse(ref))}</>
-    const up = set[GLOBAL]?.find((x) => refId(x) === ref)?.state ?? 'inherit'
-    /** What following global comes to, so a line never leaves open whether the thing is on. */
-    const word = (s: State) => (s === 'inherit' && setup !== GLOBAL ? `${STATE_LABEL[up === 'inherit' ? (control === 'plugin' ? 'off' : 'on') : up]}, follows global` : stateWord(setup, s))
-    return [
-      { kind: 'gone', text: name, side: word(was) },
-      { kind: 'new', text: name, side: <>{word(now)}{forget && <Button variant="bare" icon="undo" label="Forget this choice" onClick={() => forget(ref)} />}</> },
-    ]
-  })
-}
+export const draftRows = (setup: string, picks: Readonly<Record<string, State>>, ground: Ground, forget: (ref: string) => void, bare = false): DiffRow[] =>
+  Object.entries(picks).flatMap(([ref, now]) => settingRows({
+    setup, ref, now, was: ground.set[setup]?.find((x) => refId(x) === ref)?.state ?? 'inherit', past: false, bare,
+    act: <Button icon="undo" label={`Undo the choice for ${refName(parseRef(ref))}`} onClick={() => forget(ref)}>Undo</Button>,
+  }, ground))
 
 const date = (t: number) => new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' })
 /** From when to when one thing was loaded here, as the logs of the sessions show it. */

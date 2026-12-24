@@ -1,5 +1,5 @@
 /** The only place controls are designed. A screen passes logic (label, action, state), never a look. */
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import './controls.css'
 
 const PATHS = {
@@ -62,6 +62,31 @@ export const Button = ({ children, icon, label, variant = 'quiet', disabled, exp
     {children}
   </button>
 )
+
+/** What a button without words does. One layer above everything, kept inside the window, so no edge cuts it off. */
+export function Hints() {
+  const [at, setAt] = useState<{ text: string; box: DOMRect } | null>(null)
+  const own = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const hide = () => setAt(null)
+    const show = (e: Event) => {
+      const el = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-tip]') : null
+      if (!el || (e.type === 'focusin' && !el.matches(':focus-visible'))) return hide()
+      setAt({ text: el.dataset.tip!, box: el.getBoundingClientRect() })
+    }
+    const on = [['pointerover', show], ['focusin', show], ['focusout', hide], ['pointerdown', hide], ['scroll', hide]] as const
+    for (const [type, f] of on) document.addEventListener(type, f, true)
+    return () => { for (const [type, f] of on) document.removeEventListener(type, f, true) }
+  }, [])
+  useLayoutEffect(() => {
+    const el = own.current
+    if (!el || !at) return
+    const { box } = at
+    el.style.left = `${Math.min(innerWidth - el.offsetWidth - 8, Math.max(8, box.left + box.width / 2 - el.offsetWidth / 2))}px`
+    el.style.top = `${box.top - el.offsetHeight - 8 < 8 ? box.bottom + 8 : box.top - el.offsetHeight - 8}px`
+  }, [at])
+  return at && <div className="wt-hint" ref={own} aria-hidden="true">{at.text}</div>
+}
 
 /** `mixed`: on in some of the places it stands for. `bare` leaves the word out where a column says it. */
 interface SwitchProps { on: boolean; mixed?: boolean; bare?: boolean; label: string; onChange: (on: boolean) => void; onPreview?: (showing: boolean) => void }

@@ -2,10 +2,10 @@
  *  the versions. The page beside it stays usable, so a person can go from item to item. */
 import { type ReactNode, useEffect, useState } from 'react'
 import type { ScreenProps } from './App'
-import { SeenHere, VersionDiff, draftRows, waitsFor } from './Changes'
+import { SeenHere, VersionDiff, draftRows, useGround, waitsFor } from './Changes'
 import { readText } from './api'
 import { ago, iconOf, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, parseRef, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
+import { type Drafts, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
 import { Button, Icon, Name, Search, Segmented, Switch } from './ui/controls'
 import { Diff, TextDiff, countLines } from './ui/diff'
 import './sheet.css'
@@ -160,6 +160,7 @@ interface Props extends ScreenProps {
 }
 export function Sheet({ target, version, busy, over, close, save, way, project, projects, names, drafts, setDrafts, set, versions, setup, everywhere }: Props) {
   const { data, error } = setup
+  const ground = useGround()
   const [part, setPart] = useState<Part | null>(target.tab ?? null)
   const here = names.get(project.id)!
   useEffect(() => {
@@ -248,7 +249,7 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
             {waits.map((p) => (
               <section key={p} className="past waits">
                 <header><span><b>Waiting for Apply</b><small>{p === GLOBAL ? 'Global setup' : here}</small></span></header>
-                <Diff label="Waiting for Apply" rows={draftRows(p, { [ref]: drafts[p]![ref]! }, set, parseRef, () => setDrafts(forgetOne(drafts, p, ref)))} />
+                <Diff label="Waiting for Apply" rows={draftRows(p, { [ref]: drafts[p]![ref]! }, ground, () => setDrafts(forgetOne(drafts, p, ref)), true)} />
               </section>
             ))}
             {past.map((v, i) => <Past key={v.id} v={v} all={versions} on={counts(v, versions)} first={i === 0} item={ref || undefined} file={e.file ?? undefined} busy={busy} way={way(v)} />)}

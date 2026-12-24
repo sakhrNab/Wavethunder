@@ -12,6 +12,7 @@ use wavethunder_core::{
     apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     catalog,
     controls::{Ref, State, main_folder, settings_root},
+    running::running,
     scan::{Logs, scan_again},
     store::{Change, Store},
     Scope,
@@ -76,6 +77,7 @@ impl Api {
                 self.report()
             }
             ("/api/setup", id) => self.detail(id),
+            ("/api/running", _) => value(running(&self.home, &self.last.projects)),
             ("/api/timeline", _) => catalog::timeline(&self.home, &self.last.projects, &mut self.store).and_then(value),
             _ => return None,
         })

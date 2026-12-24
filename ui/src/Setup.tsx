@@ -1,26 +1,31 @@
 /** One kind of thing in one project: the list by weight, the picked one open beside it. */
 import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
+import { type News, useNews } from './Changes'
 import { type Kind, ago, entriesOf, sizeOf, stateIn as stateOfEntry, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, STATE_LABEL, type Setup, type Switch as Sw, type Target, cost, flipOne, k, loads, ownState, plural, refId, stateOf, titleOf } from './model'
+import { type Drafts, type Entry, GLOBAL, STATE_LABEL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, stateOf, titleOf } from './model'
 import { Sessions } from './Sessions'
 import { Button, Icon, Locked, Name, Search, Segmented, Switch, useWide } from './ui/controls'
 import { Swap } from './ui/diff'
 import { Limb } from './ui/limb'
 import { hookCost } from './ui/parts'
 import { Pile } from './ui/pile'
+import { Reading } from './ui/reading'
 import './setup.css'
 
-type Show = 'all' | 'on' | 'off' | 'own' | 'idle' | 'waits'
+type Show = 'all' | 'off' | 'own' | 'idle' | 'waits'
 function useOf(e: Entry, sessions: number): string {
   if (e.last_used) return `Last used ${ago(e.last_used)}`
   if (e.used === null) return ''
   return e.used > 0 ? `Used ${plural(e.used, 'time')} here` : `No use found in ${plural(sessions, 'session')}`
 }
 
+const ACCOUNT = 'From your claude.ai account'
+const dayText = (t: number) => (new Date(t * 1000).toDateString() === new Date().toDateString() ? 'today' : `on ${new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' })}`)
+
 /** What is worth saying beside the name: not what the group or the column already says. */
 const noteOf = (e: Entry): string => {
-  if (e.kind === 'memory' || e.note === 'Seen in your sessions') return ''
+  if (e.kind === 'memory' || e.note === 'Seen in your sessions' || e.note === ACCOUNT) return ''
   const t = e.note.replace(/, from your global settings$/, '')
   if (e.kind === 'hook') return t.replace(/^(At the start|On each message)/, '').replace(/^, /, '').replace(/^ ?\((.*?)\)/, (_, w: string) => `on ${w.replace(/, ([^,]*)$/, ' and $1')}`)
   return t.replace(/^(From your|Built into)/, (w) => w.toLowerCase())
@@ -51,9 +56,9 @@ const waiting = (s: Sw, setup: string, drafts: Drafts) => drafts[setup]?.[refId(
 const meOf = (e: Entry): Target => ({ kind: e.kind, ref: e.switch ? refId(e.switch) : null, name: e.name, note: e.note })
 const same = (a: Target, b: Target) => a.kind === b.kind && (a.ref ? a.ref === b.ref : a.name === b.name && (!a.note || a.note === b.note))
 
-interface Look { sessions: number; open: (t: Target) => void; picked: Target | null; /** The largest in the list, as long as a whole bar. */ top: number; missing: ReadonlySet<Entry>; /** Say how it differs from global, not how it is used. */ diff: boolean }
-function Row({ e, sessions, open, picked, top, missing, diff, ...shared }: { e: Entry } & Look & Shared) {
-  const { setup, drafts } = shared
+interface Look { sessions: number; open: (t: Target) => void; picked: Target | null; /** The largest in the list, as long as a whole bar. */ top: number; missing: ReadonlySet<Entry>; /** Say how it differs from global, not how it is used. */ diff: boolean; news: (e: Entry) => News | undefined }
+function Row({ e, sessions, open, picked, top, missing, diff, news, ...shared }: { e: Entry } & Look & Shared) {
+  const { setup, drafts, set } = shared
   const s = e.switch
   const state = s ? stateOf(s, setup, drafts) : 'on'
   const on = loads(state)
@@ -62,17 +67,29 @@ function Row({ e, sessions, open, picked, top, missing, diff, ...shared }: { e: 
   const each = e.when === 'startup' ? '' : e.when === 'message' ? 'each message' : 'each tool call'
   const own = s && ownState(s, setup, drafts) !== 'inherit'
   const differs = s && own && !s.shared && loads(s.inherited) !== on
+  const idle = on && s && e.used === 0 && !e.last_used
+  // Red or green: a choice that waits, else what the newest sessions showed, as long as things still stand that way.
+  const [waitsHere, waitsAbove] = [!!s && drafts[setup]?.[refId(s)] !== undefined, !!s && drafts[GLOBAL]?.[refId(s)] !== undefined]
+  const turned = s && (waitsHere || waitsAbove) && loads(stateOf(s, setup, {})) !== on
+  const seen = news(e)
+  const fresh = !waitsHere && !waitsAbove && seen && seen.came === on ? seen : undefined
+  const turn = turned || fresh ? (on ? 'new' : 'gone') : ''
+  const back = waitsHere ? () => set(forgetOne(drafts, setup, refId(s!))) : waitsAbove ? () => set(forgetOne(drafts, GLOBAL, refId(s!))) : fresh && s ? () => set(flipOne(drafts, setup, s, !on)) : null
+  const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, waits for Apply</small>
+    : fresh ? <small className="told"><b>{on ? 'New' : 'Went off'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{idle && <span className="idle">, no use found</span>}</small> : null
   const text = [useOf(e, sessions), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
   const me = meOf(e)
   const here = picked !== null && same(picked, me)
   const together = e.kind === 'hook' || e.kind === 'memory'
-  const idle = on && s && e.used === 0 && !e.last_used
   return (
-    <li className={`thing${here ? ' picked' : ''}${on ? '' : ' off'}`}>
+    <li className={`thing${here ? ' picked' : ''}${on ? '' : ' off'}${turn && ` turn-${turn}`}`}>
+      <div className="thing-lead">
       <button type="button" className="thing-name" aria-current={here || undefined} onClick={() => open(me)}>
-        <b><Name>{name}</Name></b>
-        {s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${STATE_LABEL[s.inherited]} in global`} now={`${STATE_LABEL[state]} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>}
+        <b>{turn && <i className="turn-sign" aria-hidden="true">{on ? '+' : '−'}</i>}<Name>{name}</Name></b>
+        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${STATE_LABEL[s.inherited]} in global`} now={`${STATE_LABEL[state]} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
       </button>
+      {back && <Button icon="undo" label={`Undo the change to ${name}`} onClick={back}>Undo</Button>}
+      </div>
       <span className="weight" aria-hidden="true">{e.when === 'startup' && e.tokens > 0 && <i style={{ width: `${Math.max(1.5, ((on ? n : e.tokens) / top) * 100)}%` }} />}</span>
       <span className="thing-size">{on ? (n > 0 ? k(n) : e.kind === 'hook' ? <small>Not in the log</small> : e.kind === 'memory' ? '' : k(n)) : e.tokens ? <s>{k(e.tokens)}</s> : ''}{n > 0 && each && <small>{each}</small>}</span>
       {s ? <Wire s={s} name={name} belongs={e.scope === 'project'} {...shared} /> : !together && <span className="thing-why"><Locked bare label="No switch" /></span>}
@@ -101,17 +118,19 @@ function groupsOf(kind: Kind, list: Entry[], here: string): Group[] {
   if (kind.id === 'hook') return [by('At the start', (e) => e.when === 'startup'), by('On each message', (e) => e.when === 'message'), by('Around each tool call', (e) => e.when !== 'startup' && e.when !== 'message')]
   if (kind.id === 'memory') return [by('Loads at every start', (e) => e.tokens > 0), by('Read only when needed', (e) => e.tokens === 0)]
   const weight = (g: Group) => g.list.reduce((n, e) => n + e.tokens, 0)
-  return [by(`Only in ${here}`, (e) => e.scope === 'project'), by('From your global setup', (e) => e.scope !== 'project')].sort((a, b) => weight(b) - weight(a))
+  return [by(`Only in ${here}`, (e) => e.scope === 'project'), by(ACCOUNT, (e) => e.scope !== 'project' && e.note === ACCOUNT), by('From your global setup', (e) => e.scope !== 'project' && e.note !== ACCOUNT)].sort((a, b) => weight(b) - weight(a))
 }
 
 const byWeight = (a: Entry, b: Entry) => Number(b.when === 'startup') - Number(a.when === 'startup') || b.tokens - a.tokens || a.name.localeCompare(b.name)
-function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup: { data, error }, everywhere }: Props) {
+function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version }: Props) {
+  const news = useNews(project, projects, version)
+  const { data } = setup
   const [show, setShow] = useState<Show>('all')
   const [query, setQuery] = useState('')
   const beside = useWide('(min-width: 1240px)')
   const id = project.id
   const name = names.get(id)!
-  if (!data) return <main className="kind"><section className="kind-list"><header><h1>{kind.label}</h1><p className="lead" aria-busy={!error}>{error || 'Reading this setup.'}</p></header></section></main>
+  if (!data) return <main className="kind"><section className="kind-list"><header><h1>{kind.label}</h1><Reading what={`Reading the ${kind.label.toLowerCase()} of ${name}.`} load={setup} /></header></section></main>
 
   const here = entriesOf(kind, data).sort(byWeight)
   const state = (e: Entry) => stateOfEntry(e, data as Setup, drafts)
@@ -120,17 +139,19 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const isIdle = (e: Entry) => e.used === 0 && !e.last_used && !!e.switch && loads(state(e))
   const isOwn = (e: Entry) => !!e.switch && ownState(e.switch, id, drafts) !== 'inherit'
   const isWaiting = (e: Entry) => !!e.switch && waiting(e.switch, id, drafts)
+  /** A choice for it waits, or it came or went lately and still stands that way. */
+  const isChanged = (e: Entry) => isWaiting(e) || news(e)?.came === loads(state(e))
   const q = query.trim().toLowerCase()
   const match = (e: Entry) => (!q || `${e.name} ${titleOf(e)} ${e.note}`.toLowerCase().includes(q))
-    && (show === 'all' || (show === 'on' ? loads(state(e)) : show === 'off' ? !loads(state(e)) : show === 'idle' ? isIdle(e) : show === 'waits' ? isWaiting(e) : isOwn(e)))
+    && (show === 'all' || (show === 'off' ? !loads(state(e)) : show === 'idle' ? isIdle(e) : show === 'waits' ? isChanged(e) : isOwn(e)))
   const shown = here.filter(match)
   const canSwitch = shown.filter((e) => e.switch)
   const anyOn = canSwitch.some((e) => loads(state(e)))
   const count = (is: (e: Entry) => boolean) => here.filter(is).length
   const filters: { value: Show; label: string; count: number }[] = [
-    { value: 'all', label: 'All', count: here.length }, { value: 'on', label: 'On', count: on.length }, { value: 'off', label: 'Off', count: here.length - on.length },
+    { value: 'all', label: 'All', count: here.length }, { value: 'off', label: 'Off', count: here.length - on.length },
     { value: 'own', label: 'Set here', count: count(isOwn) }, ...(count(isIdle) || show === 'idle' ? [{ value: 'idle' as const, label: 'No use found', count: count(isIdle) }] : []),
-    ...(count(isWaiting) || show === 'waits' ? [{ value: 'waits' as const, label: 'Changed', count: count(isWaiting) }] : []),
+    ...(count(isChanged) || show === 'waits' ? [{ value: 'waits' as const, label: 'Changed', count: count(isChanged) }] : []),
   ]
   const global = new Map((everywhere ? switchesOf(everywhere) : []).map((s) => [refId(s), s]))
   const together = kind.id === 'hook' || kind.id === 'memory'
@@ -144,7 +165,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   /** On and in the files, but the last session measured did not list it, so the Overview does not count it. */
   const inLog = new Set(project.items.flatMap((i) => [`${i.kind}:${i.name}`, ...(i.switch ? [refId(i.switch)] : [])]))
   const missing = new Set(together || kind.id === 'instructions' ? [] : on.filter((e) => e.when === 'startup' && e.tokens > 0 && !inLog.has(`${e.kind}:${e.name}`) && !(e.switch && inLog.has(refId(e.switch)))))
-  const row = { ...shared, open, picked, sessions: project.use_sessions, top: Math.max(1, ...here.filter((e) => e.when === 'startup').map((e) => e.tokens)), missing, diff: show === 'own' }
+  const row = { ...shared, open, picked, sessions: project.use_sessions, top: Math.max(1, ...here.filter((e) => e.when === 'startup').map((e) => e.tokens)), missing, diff: show === 'own', news }
   const loaded = on.filter((e) => e.when === 'startup' && e.tokens > 0).length
   const peak = kind.id === 'hook' ? hookCost(project).peak : 0
 
@@ -175,7 +196,6 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
         <div className={`things scroll${both ? '' : ' single'}`}>
           {here.length > 0 && <div className="thing heads"><span>Name</span><span className="weight" /><span className="thing-size">Tokens</span>{both && <span className="at-global">Global</span>}<span className="at-here">Here</span></div>}
           <ul>
-            {peak > 0 && !q && <li className="pile-row"><Pile project={project} peak={peak} /></li>}
             {kind.id === 'hook' && <Master s={data.hooks} title="All hooks" text="They only switch together. Off also stops hooks that protect you, hooks from plugins and your status line." {...shared} />}
             {kind.id === 'memory' && <Master s={data.memory} title="All memory" text="One switch for all of it. Off means Claude neither reads nor writes it. The files stay." {...shared} />}
             {groups.map((g) => (
@@ -184,6 +204,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
                 <ul>{g.list.map((e, i) => <Row key={`${e.kind}:${e.switch?.key ?? e.name}:${e.note}:${i}`} e={e} {...row} />)}</ul>
               </li>
             ))}
+            {peak > 0 && !q && show === 'all' && <li className="pile-row"><h2>While you work, hooks pile up</h2><Pile project={project} peak={peak} /></li>}
             {shown.length === 0 && <li className="nothing"><Icon name={kind.icon} size={28} />{q || show !== 'all' ? 'Nothing matches.' : `This project loads no ${kind.many}, and neither does your global setup. There ${projects.length > 1 ? 'may be some in another project' : 'is nothing to switch'}.`}</li>}
           </ul>
         </div>

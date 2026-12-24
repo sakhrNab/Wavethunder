@@ -10,8 +10,9 @@
   /* Orange means one thing: no use found. */
   --idle: #ffa63d;
   --focus: #fff;
-  /* The kinds. Checked to stay apart for colour blind eyes on this ground. Marks only, never text. */
-  --c-tools: #33a7e0; --c-skills: #179765; --c-rules: #f45aa2; --c-hooks: #816dd2; --c-core: #7d939b;
+  /* The kinds. Checked to stay apart for colour blind eyes on this ground, and none is the green of what came
+     or the red of what went. Marks only, never text. */
+  --c-tools: #2784d5; --c-skills: #23b2a5; --c-rules: #c348a7; --c-hooks: #7139cb; --c-core: #7d939b;
   --good: #7fd6b0;
   --r-control: 10px;
   --lift: 0 0 0 1px var(--line-strong), 0 24px 60px rgb(0 0 0 / .5);
@@ -76,6 +77,10 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 
 /* Only for screen readers. */
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* A page whose data is on its way. It waits a moment first, so a quick answer does not flicker. */
+.reading { display: grid; justify-items: start; gap: 16px; animation: reading .2s .25s backwards; }
+@keyframes reading { from { opacity: 0; } }
 
 .message { grid-column: 1 / -1; position: relative; display: grid; align-content: center; gap: 14px; padding: 0 0 6vh 12vw; overflow: hidden; }
 .message > svg { position: absolute; right: 12vw; top: 0; height: 78vh; color: var(--accent); filter: drop-shadow(0 0 26px rgb(240 220 82 / .45)); }

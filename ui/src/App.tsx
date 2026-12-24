@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { type Load, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useSetup } from './api'
+import { type Load, type Running, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup } from './api'
 import { Grid } from './Grid'
 import { KINDS, type Tab, countOf, kindOf } from './kinds'
-import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack } from './model'
+import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, groundOf } from './model'
 import { SetupPage } from './Setup'
 import { Sheet } from './Sheet'
 import { Startup } from './Startup'
 import { TimelinePage } from './Timeline'
 import { Button, Icon, type IconName, Menu, Picker, useDismiss, useWide } from './ui/controls'
 import { Back } from './Back'
-import { VersionDiff, stepRows } from './Changes'
+import { GroundProvider, VersionDiff, stepRows } from './Changes'
 import { Diff } from './ui/diff'
 import { Peek } from './ui/peek'
 import { type Notice, Waiting } from './Waiting'
@@ -37,6 +37,8 @@ export interface ScreenProps {
   everywhere: Setup | null
   /** Goes up whenever files or logs may have changed. */
   version: number
+  /** The sessions open right now, in any project. */
+  running: readonly Running[]
 }
 
 function Editions({ features }: { features: Feature[] }) {
@@ -124,6 +126,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const wide = useWide('(min-width: 1240px)')
   const setup = useSetup(project?.id ?? GLOBAL, version)
   const everywhere = useSetup(GLOBAL, version).data
+  const running = useRunning(version)
   const select = (next: string) => { remember('project', next); setId(next) }
   const open = (next: Page) => { remember('page', next); setPage(next); setTarget(null) }
   const openKind = (next: string) => { const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
@@ -161,9 +164,10 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const apply = (setups: string[]) => settle(async () => {
     const r = await applySetups(setups)
     setResync(drafts)
-    return report1(r, 'applied')
+    return { ...report1(r, 'applied'), setups }
   })
   const { versions, set, here } = report
+  const ground = useMemo(() => groundOf(projects, set), [projects, set])
   const takeBack = (v: number, again = false) => settle(async () => report1(await undoOnly(v), again ? 'put back, as a new version' : 'taken back, as a new version'))
   /** A step over several versions writes at once, so it is shown first. */
   const [ask, setAsk] = useState<number | null>(null)
@@ -199,7 +203,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   if (!project) {
     return <main className="message failed"><Icon name="bolt" size={600} /><h1>No projects yet</h1><p>Open a folder with Claude Code once, then scan again.</p><Button variant="primary" icon="refresh" onClick={again}>Scan again</Button></main>
   }
-  const screen: ScreenProps = { project, projects, names, drafts, setDrafts, select, deeper: openKind, open: setTarget, set, versions, here, target, setup, everywhere, version }
+  const screen: ScreenProps = { project, projects, names, drafts, setDrafts, select, deeper: openKind, open: setTarget, set, versions, here, target, setup, everywhere, version, running }
   const every = setIn(projects.map((p) => p.id))
   /** Every page says the same of a project: what its next start will load, as it is set now. */
   const nextStart = (p: Project) => k(totals(p, {}).after)
@@ -209,23 +213,23 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const sheet = (t: Target, close?: () => void) => (
     <Sheet key={`${project.id}:${t.kind}:${t.ref}:${t.name}:${t.note ?? ''}:${t.tab ?? ''}`} {...screen} target={t} busy={busy} over={!beside} {...(close ? { close } : {})} save={saveText} way={way} />
   )
-  const place = (at: Page, icon: IconName, label: string, extra?: { size?: number | undefined; tab?: Tab; family?: string }) => (
+  const place = (at: Page, icon: IconName, label: string, extra?: { size?: number | undefined; tab?: Tab; family?: string; live?: number }) => (
     <li key={label}>
       <button type="button" className={`place ${extra?.family ?? ''}`} aria-current={page === at && (!extra?.tab || extra.tab === kind) ? 'page' : undefined} onClick={() => (extra?.tab ? openKind(extra.tab) : open(at))}>
-        <Icon name={icon} size={18} />{label}{extra?.size !== undefined && <span>{extra.size}</span>}
+        <Icon name={icon} size={18} />{label}<span>{extra?.live ? <span className="live"><i className="beat busy" />{extra.live} open</span> : null}{extra?.size}</span>
       </button>
     </li>
   )
   const steps = history.length > 1 || future[0]
   return (
-    <>
+    <GroundProvider value={ground}>
       <nav className="side" aria-label="Places">
         <p className="brand"><Icon name="bolt" size={20} />Wavethunder</p>
         <Picker label="Project" value={project.id} under={`${nextStart(project)} at the next start`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
         <div className="side-places scroll">
           <ul aria-label="This project">
             {place('strike', 'bolt', 'Overview')}
-            {KINDS.map((x) => place('setup', x.icon, x.label, { tab: x.id, family: x.family, size: setup.data ? countOf(x, setup.data, drafts) : undefined }))}
+            {KINDS.map((x) => place('setup', x.icon, x.label, { tab: x.id, family: x.family, size: setup.data ? countOf(x, setup.data, drafts) : undefined, live: x.id === 'session' ? running.filter((r) => r.project === project.id).length : 0 }))}
           </ul>
           <h2>Every project</h2>
           <ul>{place('grid', 'board', 'All projects', { size: projects.length })}{place('time', 'timeline', 'Timeline')}</ul>
@@ -237,9 +241,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           </p>
           <div className="side-acts">
             <Peek icon="undo" label="Undo" disabled={(history.length < 2 && (!last || waiting)) || busy} onClick={undo}
-              what={() => (history.length > 1 ? <><p className="wt-menu-title">Undo your last choice</p><Diff label="What Undo changes" rows={stepRows(drafts, history.at(-2)!, set)} most={10} /></> : last && <><p className="wt-menu-title">Undo version {last.number}</p><VersionDiff turned v={last} /></>)} />
+              what={() => (history.length > 1 ? <><p className="wt-menu-title">Undo your last choice</p><Diff label="What Undo changes" rows={stepRows(drafts, history.at(-2)!, ground, names)} most={10} /></> : last && <><p className="wt-menu-title">Undo version {last.number}</p><VersionDiff turned v={last} /></>)} />
             <Peek icon="redo" label="Redo" disabled={(!future[0] && (!next || waiting)) || busy} onClick={redo}
-              what={() => (future[0] ? <><p className="wt-menu-title">Redo your choice</p><Diff label="What Redo changes" rows={stepRows(drafts, future[0], set)} most={10} /></> : next && <><p className="wt-menu-title">Redo version {next.number}</p><VersionDiff v={next} /></>)} />
+              what={() => (future[0] ? <><p className="wt-menu-title">Redo your choice</p><Diff label="What Redo changes" rows={stepRows(drafts, future[0], ground, names)} most={10} /></> : next && <><p className="wt-menu-title">Redo version {next.number}</p><VersionDiff v={next} /></>)} />
             <Menu label="Reset" title="Back to defaults" items={[
               { label: `Reset ${names.get(project.id)} to global`, note: count([project.id]) ? `Clears ${plural(count([project.id]), 'setting')} made for this project. Waits for Apply.` : 'It does already.', disabled: !setIn([project.id]).length, onPick: () => setDrafts(reset(drafts, set, [project.id])) },
               { label: 'Reset every project to global', note: every.length ? `Clears ${plural(count(every), 'setting')} in ${plural(every.length, 'project')}. Waits for Apply.` : 'They all do already.', disabled: !every.length, onPick: () => setDrafts(reset(drafts, set, every)) },
@@ -258,10 +262,10 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}
           {target && page !== 'setup' && sheet(target, closeSheet)}
         </div>
-        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : <Waiting drafts={drafts} projects={projects} names={names} set={set} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
+        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
           forget={(at, ref) => setDrafts(at === null ? {} : ref ? forgetOne(drafts, at, ref) : { ...drafts, [at]: {} })} />}
       </div>
-    </>
+    </GroundProvider>
   )
 }
 
@@ -273,6 +277,6 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', pause)
   }, [])
   if (load.data) return <Frame report={load.data} again={again} scanning={load.busy} failed={load.busy ? '' : load.error} />
-  if (load.error && !load.busy) return <main className="message failed"><Icon name="bolt" size={600} /><h1>Nothing to show</h1><p>{load.error}</p><Button variant="primary" icon="refresh" onClick={again}>Try again</Button></main>
+  if (load.error && !load.busy) return <main className="message failed"><Icon name="bolt" size={600} /><h1>Your setup could not be read</h1><p>{load.error}</p><Button variant="primary" icon="refresh" onClick={again}>Try again</Button></main>
   return <main className="message" aria-busy="true"><Icon name="bolt" size={600} /><h1>Reading your sessions</h1><p>Measuring what each project loads. This takes a few seconds.</p></main>
 }

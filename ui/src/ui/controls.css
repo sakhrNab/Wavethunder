@@ -14,7 +14,7 @@
 .wt-button.bare:hover:not(:disabled), .wt-button.bare[aria-expanded=true] { background: var(--hover); color: var(--text); }
 .wt-button:active:not(:disabled) { transform: translateY(1px); }
 .wt-button:disabled { color: var(--muted); cursor: default; }
-.wt-button[data-tip]:is(:hover, :focus-visible)::after { content: attr(data-tip); position: absolute; z-index: 40; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); padding: 4px 10px; border-radius: 7px; background: var(--text); color: var(--ground); font-size: 13px; pointer-events: none; }
+.wt-hint { position: fixed; z-index: 90; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: 4px 10px; border-radius: 7px; background: var(--text); color: var(--ground); font-size: 13px; pointer-events: none; }
 
 /* On is pale, off is empty. Yellow is never used here: it marks what the person changed. */
 .wt-switch { display: inline-flex; align-items: center; gap: 8px; height: 28px; border-radius: 999px; }

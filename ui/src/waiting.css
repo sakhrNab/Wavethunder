@@ -1,12 +1,16 @@
 /* Choices that wait. Yellow, because they are the person's own and nothing has happened yet. */
-.waiting { position: relative; z-index: 15; flex: none; display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 10px 24px; background: var(--accent-ground); border-top: 2px solid var(--accent); animation: rise .28s cubic-bezier(.2, .9, .3, 1); }
+.waiting { position: relative; z-index: 15; flex: none; display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 10px 24px; background: var(--surface); border-top: 2px solid var(--accent); animation: rise .28s cubic-bezier(.2, .9, .3, 1); }
 @keyframes rise { from { transform: translateY(100%); } }
 .waiting > p { flex: 1; min-width: 0; display: grid; }
 .waiting > p b { font-size: 17px; line-height: 1.3; font-weight: 700; }
 .waiting > p span { font-size: 14px; color: var(--soft); }
 .waiting > p .trouble { color: var(--idle); }
-.waiting.good { background: #0f2b26; border-top-color: var(--good); }
-.waiting.bad { background: #33260f; border-top-color: var(--idle); }
+.waiting.good { border-top-color: var(--good); }
+.waiting.bad { border-top-color: var(--idle); }
+/* Choices for another project than the one on the page. */
+.waiting.aside { min-height: 40px; padding-block: 2px; border-top: 1px solid var(--line-strong); }
+.waiting.aside > p { flex: none; } .waiting.aside > p b { font-size: 14px; font-weight: 560; color: var(--soft); }
+.waiting.aside > .wt-button { height: 32px; }
 
 .review { position: absolute; right: 24px; bottom: calc(100% + 12px); width: 520px; max-height: min(560px, 70vh); overflow-y: auto; padding: 8px 22px 18px; border-radius: 14px; background: var(--surface); box-shadow: var(--lift); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .review section { padding: 14px 0; }
@@ -17,4 +21,5 @@
 .review p { font-size: 14px; color: var(--soft); }
 .review .wt-diff { margin-top: 10px; }
 .review .changed { margin-top: 10px; }
+.review .reach-open { margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--raised); } .review .reach-open b { color: var(--text); font-weight: 640; }
 .review .warn { display: flex; gap: 8px; align-items: center; color: var(--idle); }

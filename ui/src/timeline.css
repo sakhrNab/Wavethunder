@@ -15,7 +15,6 @@
 .stop-when b { font-size: 15px; font-weight: 660; }
 .stop-when strong { font-size: 26px; line-height: 1.1; font-weight: 780; font-stretch: 112%; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .stop-when em { font-size: 15px; font-style: normal; font-weight: 640; font-variant-numeric: tabular-nums; }
-.stop-when .new { color: var(--new); } .stop-when .gone { color: var(--gone); }
 .stop-line { position: relative; }
 .stop-line > i { position: absolute; left: 50%; transform: translateX(-50%); }
 .band.now { top: 0; height: 29px; background: var(--glow); }

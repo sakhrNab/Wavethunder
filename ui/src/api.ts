@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
 
 /** The key arrives after '#', with an optional page behind it: `#key/setup`. */
@@ -37,11 +37,13 @@ export const readText = (setup: string, file: string) => call<{ text: string }>(
 export const editText = (setup: string, file: string, was: string, text: string) => call<Outcome>('/api/edit', { setup, file, was, text })
 export const compare = (change: number) => call<{ path: string; before: string; after: string }[]>('/api/compare', { change })
 
-export type Load<T> = { data: T | null; error: string; busy: boolean }
+export type Load<T> = { data: T | null; error: string; busy: boolean; retry: () => void }
 
 /** Keeps the last answer on screen while a new one is on its way. `null` path means nothing to load. */
-function useLoad<T>(path: string, turn: number): Load<T> {
-  const [got, setGot] = useState<{ path: string; turn: number; data: T | null; error: string }>({ path: '', turn: -1, data: null, error: '' })
+function useLoad<T>(path: string, version: number | string): Load<T> {
+  const [tries, setTries] = useState(0)
+  const turn = `${version}.${tries}`
+  const [got, setGot] = useState<{ path: string; turn: string; data: T | null; error: string }>({ path: '', turn: '', data: null, error: '' })
   useEffect(() => {
     const stop = new AbortController()
     call<T>(path, undefined, stop.signal)
@@ -49,7 +51,8 @@ function useLoad<T>(path: string, turn: number): Load<T> {
       .catch((e: unknown) => { if (!stop.signal.aborted) setGot((g) => ({ path, turn, data: g.path === path ? g.data : null, error: (e as Error).message })) })
     return () => stop.abort()
   }, [path, turn])
-  return { data: got.path === path ? got.data : null, error: got.error, busy: got.path !== path || got.turn !== turn }
+  const retry = useCallback(() => setTries((t) => t + 1), [])
+  return { data: got.path === path ? got.data : null, error: got.error, busy: got.path !== path || got.turn !== turn, retry }
 }
 
 export function useReport(): [Load<Report>, () => void] {
@@ -59,3 +62,17 @@ export function useReport(): [Load<Report>, () => void] {
 /** `version` changes when files may have changed, so the setup is read again. */
 export const useSetup = (id: string, version: number) => useLoad<Setup>(`/api/setup?${id}`, version)
 export const useTimeline = (version: number) => useLoad<TimelineData>('/api/timeline', version)
+
+/** One session that is open right now. */
+export interface Running { id: string; project: string | null; name: string; busy: boolean; started_at: number }
+const BEAT = 15_000
+/** Asked again every quarter minute while the window is looked at. The list only changes when something in it did. */
+export function useRunning(version: number): readonly Running[] {
+  const [beat, setBeat] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) setBeat((n) => n + 1) }, BEAT)
+    return () => clearInterval(t)
+  }, [])
+  const text = JSON.stringify(useLoad<Running[]>('/api/running', `${version}b${beat}`).data ?? [])
+  return useMemo(() => JSON.parse(text) as Running[], [text])
+}

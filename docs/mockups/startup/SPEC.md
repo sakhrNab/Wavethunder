@@ -43,6 +43,13 @@ mail program (kinds), city lights at night (board), a river seen from above with
 11. **A change never stands without its way back.** Undo while things are as the line says, Redo once it was turned
     around, or the reason why there is no switch. A step that reaches over several versions, and every Undo and Redo
     in the side, shows its lines before it is pressed.
+12. **A line only carries tokens it really moves.** What goes off weighs what this project loaded last time; what comes
+    on weighs what it did where it loaded; a choice that changes nothing at the start has no number. The lines of a
+    review add up to the sum in the bar.
+13. **Open sessions are never glossed over.** Where a change goes to a project with an open session, the review says so
+    and what gets there when: hooks, subagents and most likely skills at once, plugins after `/reload-plugins`,
+    texts after `/clear` or `/compact`, connectors from the next start. What is loaded stays in the conversation until
+    `/clear` or `/compact`. Skills and connectors are not documented one by one; the words say so ("most likely").
 
 | Where a change appears | Its lines | Its way back |
 |---|---|---|

@@ -29,6 +29,7 @@ test('every version offers the one step that turns it around', () => {
   expect(wayBack(one, [two, one], null)).toEqual({ label: 'Redo', how: 'only', id: 20 })
   expect(wayBack(two, [two, one], null)).toEqual({ label: 'Redo', how: 'only', id: 20 })
   expect(wayBack(one, [three, two, one], null)).toEqual({ label: 'Undo', how: 'only', id: 30 })
+  expect(wayBack(two, [three, two, one], null)).toEqual({ label: 'Use this version', how: 'only', id: 30 })
   expect([counts(one, [one]), counts(one, [two, one]), counts(one, [three, two, one])]).toEqual([true, false, true])
 })
 

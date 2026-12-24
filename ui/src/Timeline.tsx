@@ -2,13 +2,14 @@
  *  Every stop on it is a day on which something changed, with the red and green lines open and a way back for each. */
 import { type ReactNode, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { type Known, NowSwitch, Turn, TurnAll, VersionDiff, draftRows, known, thingRows } from './Changes'
+import { type Known, NowSwitch, ThingDiff, TurnAll, VersionDiff, draftRows, known, parted, useGround } from './Changes'
 import { useTimeline } from './api'
 import { switchesOf } from './kinds'
-import { type Family, GLOBAL, type Lane, STATE_LABEL, type Seen, USE, type Version, counts, flipOne, forgetOne, k, loads, parseRef, plural, refId, refName, rootOf, stateOf, totals } from './model'
+import { type Family, GLOBAL, type Lane, STATE_LABEL, type Seen, USE, type Version, counts, flipOne, forgetOne, k, loads, plural, refId, refName, rootOf, stateOf, totals } from './model'
 import { type Day, type Moment, type Stop, dayOf, daysOf, familyOfKind, momentsOf, stopsOf, stretches } from './story'
 import { Button, Icon, Name, Picker, Segmented, Switch } from './ui/controls'
 import { Diff } from './ui/diff'
+import { Reading } from './ui/reading'
 import './timeline.css'
 
 const DAY = 86_400
@@ -50,7 +51,7 @@ function StopRow({ name, i, size, before, top, node, children }: StopProps) {
       <div className="stop-when">
         <b>{name}</b>
         {size !== null && <strong>{k(size)}</strong>}
-        {Math.abs(grew) >= 100 && <em className={grew > 0 ? 'new' : 'gone'}>{grew > 0 ? '+' : '−'} {k(Math.abs(grew))}</em>}
+        {Math.abs(grew) >= 100 && <em>{grew > 0 ? '+' : '−'} {k(Math.abs(grew))}</em>}
       </div>
       <div className={`stop-line${i === 0 ? ' top' : ''}`} aria-hidden="true">
         <i className="band now" style={{ width: a }} />
@@ -78,14 +79,15 @@ function Block({ title, note, acts, open, toggle, dim, children }: { title: Reac
 }
 
 const FEW = 6
-interface Came { came: number[]; gone: number[]; unsure: boolean }
-const saysOf = ({ came, gone, unsure }: Came) => [came.length && `${came.length} came on`, gone.length && `${gone.length} ${unsure ? 'not loaded in the newest session' : 'went off'}`].filter(Boolean).join(', ')
+interface Came { came: number[]; gone: number[] }
 
 type View = 'story' | 'lanes'
 interface Props extends ScreenProps { busy: boolean; way: (v: Version) => { label: string; go: () => void }; goTo: (v: number) => void }
 export function TimelinePage(props: Props) {
-  const { project, projects, names, drafts, setDrafts, select, open, versions, here, version, busy, way, goTo, everywhere, set } = props
-  const { data, error } = useTimeline(version)
+  const { project, projects, names, drafts, setDrafts, select, open, versions, here, version, busy, way, goTo, everywhere } = props
+  const ground = useGround()
+  const load = useTimeline(version)
+  const { data } = load
   const [view, setView] = useState<View>('story')
   const [whose, setWhose] = useState<'every' | 'one'>('one')
   const [family, setFamily] = useState<Family | 'all'>('all')
@@ -124,12 +126,20 @@ export function TimelinePage(props: Props) {
   const stops = every.map((s): Stop => ({ ...s, came: s.came.filter(inFamily), gone: s.gone.filter(inFamily) })).filter((s) => family === 'all' || s.first || s.came.length + s.gone.length > 0 || ownDays.has(s.day))
   const inTime = moments.filter((m) => m.at >= from && (family === 'all' || m.family === family))
 
+  /** What the newest day of each project loaded. */
+  const lately = useMemo(() => new Map(lanes.map((l) => [l.id, l.days.at(-1)?.on ?? new Set<number>()])), [lanes])
+  const later = (ids: string[]) => (i: number) => ids.some((id) => lately.get(id)?.has(i))
+  const split = (c: Came, ids: string[]) => parted(c.gone, things, later(ids), { ...props, ids, info })
+  const saysOf = (c: Came, ids: string[]) => {
+    const { gone, quiet } = split(c, ids)
+    return [c.came.length && `${c.came.length} new`, gone.length && `${gone.length} gone`].filter(Boolean).join(', ') || `${quiet.length} did not load`
+  }
   const lines = (c: Came, ids: string[], most = FEW) => (
-    <Diff most={most} label={saysOf(c)} rows={thingRows(c.gone, c.came, things, info, (t) => look(t, ids.includes(project.id) ? project.id : ids[0]!), (t, came) => <Turn t={t} came={came} ids={ids} info={info} {...props} />,
-      (i, came) => { const m = whose === 'one' ? wide.get(`${i}:${came}`) : undefined; return m ? `global, in ${plural(m.projects.length, 'project')}` : '' })} />
+    <ThingDiff {...props} ids={ids} info={info} gone={c.gone} came={c.came} things={things} later={later(ids)} most={most} label={saysOf(c, ids)} open={(t) => look(t, ids.includes(project.id) ? project.id : ids[0]!)}
+      tag={(i, came) => { const m = whose === 'one' ? wide.get(`${i}:${came}`) : undefined; return m ? `global, in ${plural(m.projects.length, 'project')}` : '' }} />
   )
-  const all = (c: Came, ids: string[]) => <TurnAll came={c.came.map((i) => things[i]!)} gone={c.gone.map((i) => things[i]!)} ids={ids} info={info} {...props} />
-  const newest = new Set(mine.filter((v) => !v.undone && counts(v, versions)).slice(0, 2).map((v) => v.id))
+  const all = (c: Came, ids: string[]) => <TurnAll came={c.came.map((i) => things[i]!)} gone={split(c, ids).gone.map((i) => things[i]!)} ids={ids} info={info} {...props} />
+  const newest = new Set(mine.filter((v) => counts(v, versions)).slice(0, 2).map((v) => v.id))
   const versionBlock = (v: Version) => {
     const id = `v${v.id}`
     const [on, w, isOpen] = [counts(v, versions), way(v), shown[id] ?? newest.has(v.id)]
@@ -146,11 +156,11 @@ export function TimelinePage(props: Props) {
   }
   /** Versions a later step left behind are kept, but folded away: they say nothing about how things are. */
   const versionsOf = (d: number, list: Version[]) => {
-    const left = list.filter((v) => v.undone)
+    const left = list.filter((v) => !counts(v, versions))
     const id = `old${d}`
     return (
       <>
-        {list.filter((v) => !v.undone).map(versionBlock)}
+        {list.filter((v) => counts(v, versions)).map(versionBlock)}
         {left.length > 0 && <Button variant="bare" icon="chevron" expanded={!!shown[id]} onClick={() => setShown({ ...shown, [id]: !shown[id] })}>{plural(left.length, 'version')} not in use</Button>}
         {shown[id] && left.map(versionBlock)}
       </>
@@ -169,7 +179,7 @@ export function TimelinePage(props: Props) {
     <StopRow key="next" name="Next start" i={0} size={whose === 'one' ? next : null} before={whose === 'one' ? lastSize : null} top={top} node="mine">
       {waits.map(([id, d]) => (
         <Block key={id} title={<span className="yours">Waiting for Apply</span>} note={id === GLOBAL ? 'Global setup' : names.get(id) ?? ''} acts={<Button disabled={busy} onClick={() => setDrafts({ ...drafts, [id]: {} })}>Forget</Button>}>
-          <Diff most={12} label="Waiting for Apply" rows={draftRows(id, d, set, parseRef, (ref) => setDrafts(forgetOne(drafts, id, ref)))} />
+          <Diff most={12} label="Waiting for Apply" rows={draftRows(id, d, ground, (ref) => setDrafts(forgetOne(drafts, id, ref)))} />
         </Block>
       ))}
     </StopRow>
@@ -179,13 +189,13 @@ export function TimelinePage(props: Props) {
   const oneLine = stops.flatMap((s, n) => {
     const i = n + shift
     const own = mine.filter((v) => dayOf(v.at) === s.day)
-    const kept = s.first ? { came: s.came, gone: [], unsure: false } : s
+    const kept = s.first ? { came: s.came, gone: [] } : s
     return [
       <StopRow key={s.day} name={dayName(s.day)} i={i} size={s.size} before={s.before} top={top} node={nodeOf(s.day) ?? (s.first ? 'first' : undefined)}>
         {versionsOf(s.day, own)}
         {before(s.day)}
         {s.first && kept.came.length > 0 && <Block title={`First session known here, ${family === 'all' ? plural(kept.came.length, 'thing') : `${kept.came.length} ${word}`} loaded`}>{lines(kept, [project.id])}</Block>}
-        {!s.first && s.came.length + s.gone.length > 0 && <Block title={saysOf(s)} acts={all(s, [project.id])}>{lines(s, [project.id])}</Block>}
+        {!s.first && s.came.length + s.gone.length > 0 && <Block title={saysOf(s, [project.id])} acts={all(s, [project.id])}>{lines(s, [project.id])}</Block>}
         {!s.first && own.length + s.came.length + s.gone.length === 0 && (
           <p className="stop-note">{Math.abs((s.size ?? 0) - (s.before ?? 0)) >= 1000 ? 'The same things loaded. The difference is what the log does not name, such as your first message.' : 'The same things loaded.'}</p>
         )}
@@ -205,8 +215,8 @@ export function TimelinePage(props: Props) {
     const d = dayOf(m.at)
     const places = byDay.get(d) ?? new Map<string, Came & { ids: string[]; wide: boolean }>()
     const key = m.wide ? `global ${m.projects.join()}` : m.projects[0]!
-    const c = places.get(key) ?? { came: [], gone: [], unsure: false, ids: m.projects, wide: m.wide }
-    if (m.on) c.came.push(...m.things); else { c.gone.push(...m.things); c.unsure ||= m.unsure }
+    const c = places.get(key) ?? { came: [], gone: [], ids: m.projects, wide: m.wide }
+    if (m.on) c.came.push(...m.things); else c.gone.push(...m.things)
     places.set(key, c)
     byDay.set(d, places)
   }
@@ -218,7 +228,7 @@ export function TimelinePage(props: Props) {
       <StopRow key={d} name={dayName(d)} i={n + shift} size={null} before={null} top={1} node={nodeOf(d)}>
         {versionsOf(d, mine.filter((v) => dayOf(v.at) === d))}
         {before(d)}
-        {places.slice(0, more ? 4 : undefined).map((c) => <Block key={`${c.wide}${c.ids.join()}`} title={c.wide ? 'Global' : listed(c.ids)} note={`${saysOf(c)}${c.wide ? ` in ${listed(c.ids)}` : ''}`} acts={all(c, c.ids)}>{lines(c, c.ids, 4)}</Block>)}
+        {places.slice(0, more ? 4 : undefined).map((c) => <Block key={`${c.wide}${c.ids.join()}`} title={c.wide ? 'Global' : listed(c.ids)} note={`${saysOf(c, c.ids)}${c.wide ? ` in ${listed(c.ids)}` : ''}`} acts={all(c, c.ids)}>{lines(c, c.ids, 4)}</Block>)}
         {more > 0 && <Button variant="bare" icon="chevron" onClick={() => setShown({ ...shown, [`d${d}`]: true })}>{plural(more, 'more place', 'more places')}</Button>}
       </StopRow>
     )
@@ -261,7 +271,7 @@ export function TimelinePage(props: Props) {
   const on = (d: number) => (d === today ? 'today' : dayName(d) === 'Yesterday' ? 'yesterday' : `on ${day(d)}`)
   const bigger = (n: number) => `${k(Math.abs(n))} ${n > 0 ? 'larger' : 'smaller'}`
   const rest = 'what the log does not name, such as your first message'
-  const headline = view === 'lanes' ? (thing ? `${label(thing)} loaded in ${plural(has.length, 'project')}` : `${plural(inOwn.length, 'thing')} loaded in ${name}`)
+  const headline = !data ? 'What changed, and when' : view === 'lanes' ? (thing ? `${label(thing)} loaded in ${plural(has.length, 'project')}` : `${plural(inOwn.length, 'thing')} loaded in ${name}`)
     : whose === 'every' ? `${plural(inTime.length, 'change')} in ${plural(new Set(inTime.flatMap((m) => m.projects)).size, 'project')}`
     : !last || !first ? `No session of ${name} in these ${back} days`
     : last.first ? `${lane.sessions.length === 1 ? 'One session' : 'One day'} so far, it started at ${k(last.size!)}`
@@ -270,7 +280,7 @@ export function TimelinePage(props: Props) {
   const lead = view === 'lanes' ? 'A thick line: it loaded. A thin one: it did not. Plus and minus mark the day it changed.'
     : whose === 'every' ? `Seen in the session logs of the last ${back} days. The same change in several projects at once counts as one, made globally.`
     : last?.first ? 'Nothing to compare it with yet. The next session here shows in red and green what changed.'
-    : !last || Math.abs(jump) < 1000 ? 'The line is as thick as the start was large.'
+    : !last || Math.abs(jump) < 1000 ? 'The line is as thick as the start was large. Minus went, plus is new.'
     : Math.abs(named) < Math.abs(jump) * 0.1 ? `It comes from ${rest}. The things that came and went make almost no difference.`
     : Math.sign(named) !== Math.sign(jump) || Math.abs(named) > Math.abs(jump) * 1.1 ? `The things that came and went would make it ${bigger(named)}. The rest is ${rest}.`
     : Math.abs(Math.abs(named) - Math.abs(jump)) < Math.abs(jump) * 0.1 ? 'The plus and minus lines below explain all of it.'
@@ -281,16 +291,16 @@ export function TimelinePage(props: Props) {
     <main className="timeline">
       <header>
         <h1>{headline}</h1>
-        {data && <p className="lead">{lead}</p>}
-        <div className="time-tools">
+        {data ? <p className="lead">{lead}</p> : <Reading what="Reading what your sessions loaded." load={load} />}
+        {data && <div className="time-tools">
           <Segmented label="Look at" value={view} options={[{ value: 'story', label: 'What changed' }, { value: 'lanes', label: 'When it was on' }]} onChange={setView} />
           <span className="push" />
           {view === 'story' ? <Segmented label="Whose" value={whose} options={[{ value: 'one', label: 'This project' }, { value: 'every', label: 'Every project' }]} onChange={setWhose} />
             : <Picker label="Item" value={thing?.item ?? ''} onChange={setChosen} options={[{ value: '', label: `Everything in ${name}` }, ...order.map((i) => ({ value: things[i]!.item, label: label(things[i]!), note: things[i]!.kind === 'mcp' ? 'MCP server' : things[i]!.kind === 'agent' ? 'subagent' : things[i]!.kind, value2: plural(count.get(i)!, 'project') }))]} />}
           {!(view === 'lanes' && thing) && <Picker label="Kind" value={family} onChange={(v) => setFamily(v as Family | 'all')} options={[{ value: 'all', label: 'All kinds' }, ...FAMILIES.map(([value, l]) => ({ value, label: l }))]} />}
-        </div>
+        </div>}
       </header>
-      {!data ? <p className="none">{error || 'Reading what your sessions loaded.'}</p> : view === 'story' ? (
+      {!data ? null : view === 'story' ? (
         <div className={`river scroll${whose === 'every' ? ' thin' : ''}`}>
           <ol>
             {waiting}

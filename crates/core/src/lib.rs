@@ -8,6 +8,7 @@ pub mod apply;
 pub mod catalog;
 pub mod controls;
 pub mod editions;
+pub mod running;
 pub mod scan;
 pub mod startup;
 pub mod store;
