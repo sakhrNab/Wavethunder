@@ -3,17 +3,17 @@
 use crate::{
     catalog::{control_of, mcp_json, own_servers, plugins, switch},
     controls::Layers,
-    startup::{Builder, Item, Scope, When, hook_when, server_of},
+    kept::{Kept, Log, side_by_side},
+    startup::{Builder, Item, Scope, When, hook_when, script_name, server_of},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
-    thread,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -59,37 +59,25 @@ pub struct Project {
 }
 
 /// Hook text added during one step (0 to 159) of the sampled session.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pulse {
     pub at: usize,
     pub when: When,
     pub chars: usize,
 }
 
-/// What was read from each log, so that a log is read again only after it changed. Logs are large, and
-/// every Apply or undo needs a fresh report.
-#[derive(Default)]
+/// What was read from each log. Every Apply or undo needs a fresh report, and the logs are large.
+#[derive(Default, Serialize, Deserialize)]
 pub struct Logs {
+    /// Holds texts, so it is never written down. Only the first lines of a log are read for it.
+    #[serde(skip)]
     starts: Kept<Option<Start>>,
     uses: Kept<BTreeMap<String, usize>>,
     hooks: Kept<Hooks>,
 }
-pub(crate) struct Kept<T>(Mutex<BTreeMap<PathBuf, (u64, u64, Arc<T>)>>);
-impl<T> Default for Kept<T> {
-    fn default() -> Self {
-        Kept(Mutex::default())
-    }
-}
-/// Changed at, bytes, path.
-pub(crate) type Log = (u64, u64, PathBuf);
-impl<T> Kept<T> {
-    pub(crate) fn get(&self, log: &Log, read: impl Fn(&Path) -> T) -> Arc<T> {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&log.2).filter(|k| (k.0, k.1) == (log.0, log.1)).map(|k| k.2.clone());
-        known.unwrap_or_else(|| {
-            let new = Arc::new(read(&log.2));
-            self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(log.2.clone(), (log.0, log.1, new.clone()));
-            new
-        })
+impl Logs {
+    pub(crate) fn grew(&self) -> bool {
+        self.uses.grew() | self.hooks.grew()
     }
 }
 
@@ -129,7 +117,7 @@ pub(crate) fn lines(path: &Path) -> impl Iterator<Item = String> {
         .ok()
         .into_iter()
         .flat_map(|f| BufReader::with_capacity(1 << 18, f).split(b'\n').map_while(Result::ok))
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map(|b| String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Seconds since 1970 of a time like `2026-12-24T16:40:00.123Z`.
@@ -190,17 +178,21 @@ fn count_use(path: &Path) -> BTreeMap<String, usize> {
     used
 }
 
-/// Hook text over a whole session, plus the hook records for the repeating items.
+/// Hook text over a whole session, and what each repeating hook added to it.
+#[derive(Serialize, Deserialize)]
 struct Hooks {
     timeline: Vec<Pulse>,
     messages: usize,
     compactions: Vec<usize>,
-    records: Vec<Value>,
+    repeating: Vec<Added>,
 }
+
+/// The event, the script where it is known, how many characters and how many times.
+type Added = (String, Option<String>, usize, usize);
 
 fn read_hooks(path: &Path) -> Hooks {
     let mut resets = Vec::new();
-    let (mut raw, mut records) = (Vec::<Pulse>::new(), Vec::<Value>::new());
+    let (mut raw, mut records) = (Vec::<Pulse>::new(), Vec::new());
     // Text and script name are often separate records that share an id.
     let mut scripts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut at = 0;
@@ -230,16 +222,24 @@ fn read_hooks(path: &Path) -> Hooks {
         let when = hook_when(a["hookEvent"].as_str().unwrap_or_default());
         raw.push(Pulse { at, when, chars });
         if when != When::Startup {
-            records.push(a.clone());
+            let event = a["hookEvent"].as_str().unwrap_or("Hook").to_string();
+            records.push((hook_key(a), event, a["command"].as_str().map(str::to_string), chars));
         }
     }
-    for r in &mut records {
+    let mut repeating: BTreeMap<(String, Option<String>), (usize, usize)> = BTreeMap::new();
+    for (key, event, command, chars) in records {
         // Named only when exactly one script ran; otherwise the text stays grouped by event.
-        if let Some(s) = scripts.get(&hook_key(r)).filter(|s| s.len() == 1 && r["command"].is_null()) {
-            r["command"] = s.iter().next().cloned().into();
-        }
+        let command = command.or_else(|| scripts.get(&key).filter(|s| s.len() == 1).and_then(|s| s.first().cloned()));
+        let sum = repeating.entry((event, command.as_deref().and_then(script_name))).or_default();
+        sum.0 += chars;
+        sum.1 += 1;
     }
-    Hooks { timeline: fold(raw, at), messages: at, compactions: resets.into_iter().map(|r| step(r, at)).collect(), records }
+    Hooks {
+        timeline: fold(raw, at),
+        messages: at,
+        compactions: resets.into_iter().map(|r| step(r, at)).collect(),
+        repeating: repeating.into_iter().map(|((event, script), (chars, count))| (event, script, chars, count)).collect(),
+    }
 }
 
 fn hook_key(a: &Value) -> String {
@@ -258,7 +258,25 @@ fn fold(raw: Vec<Pulse>, messages: usize) -> Vec<Pulse> {
     steps.into_iter().map(|((at, when), chars)| Pulse { at, when, chars }).collect()
 }
 
-fn measure(dir: &Path, home: &Path, config: &Value, logs: &Logs) -> Option<Project> {
+/// The logs of one project, the newest first, and a session of it that lists what it loaded.
+struct Found<'a> {
+    dir: &'a Path,
+    files: Vec<Log>,
+    start: Arc<Option<Start>>,
+}
+
+impl Found<'_> {
+    /// The sessions use is counted in.
+    fn sample(&self) -> &[Log] {
+        &self.files[..self.files.len().min(USE_SESSIONS)]
+    }
+    /// The one the hook timeline is taken from.
+    fn longest(&self) -> Option<&Log> {
+        self.sample().iter().max_by_key(|f| f.1)
+    }
+}
+
+fn find<'a>(dir: &'a Path, logs: &Logs) -> Option<Found<'a>> {
     let mut files: Vec<Log> = fs::read_dir(dir)
         .ok()?
         .flatten()
@@ -266,19 +284,22 @@ fn measure(dir: &Path, home: &Path, config: &Value, logs: &Logs) -> Option<Proje
         .filter_map(|e| e.metadata().ok().map(|m| (m.modified().map_or(0, secs), m.len(), e.path())))
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
-    let last_used = files.first()?.0;
-
     let start = files
         .iter()
         .take(START_SESSIONS)
         .map(|f| logs.starts.get(f, read_start))
         .find(|s| s.as_ref().as_ref().is_some_and(Start::complete))?;
-    let start = start.as_ref().as_ref()?;
+    Some(Found { dir, files, start })
+}
+
+fn measure(found: &Found, home: &Path, config: &Value, logs: &Logs) -> Option<Project> {
+    let (dir, files, sample) = (found.dir, &found.files, found.sample());
+    let last_used = files.first()?.0;
+    let start = found.start.as_ref().as_ref()?;
     let cwd = start.cwd.clone()?;
     let path = Path::new(&cwd);
 
     let mut used: BTreeMap<String, usize> = BTreeMap::new();
-    let sample = &files[..files.len().min(USE_SESSIONS)];
     for f in sample {
         for (k, n) in logs.uses.get(f, count_use).iter() {
             *used.entry(k.clone()).or_default() += n;
@@ -288,9 +309,8 @@ fn measure(dir: &Path, home: &Path, config: &Value, logs: &Logs) -> Option<Proje
     let (shared, own) = (mcp_json(path), own_servers(config, path));
     let servers = [shared.clone(), own.clone()].concat();
     let mut b = start.build(home, path, &servers);
-    let longest = sample.iter().max_by_key(|f| f.1)?;
-    let hooks = logs.hooks.get(longest, read_hooks);
-    hooks.records.iter().for_each(|r| b.hook(r));
+    let hooks = logs.hooks.get(found.longest()?, read_hooks);
+    hooks.repeating.iter().for_each(|(event, script, chars, count)| b.hook(event, script.clone(), *chars, *count));
     let mut items = b.finish(&used);
     let layers = Layers::project(home, path, config);
     let named = plugins(&layers);
@@ -333,16 +353,18 @@ pub fn scan(home: &Path) -> Report {
 pub fn scan_again(home: &Path, logs: &Logs) -> Report {
     let config: Value = fs::read_to_string(home.join(".claude.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let dirs: Vec<PathBuf> = fs::read_dir(home.join(".claude/projects")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-    let workers = thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 6);
-    let mut projects: Vec<Project> = thread::scope(|s| {
-        let handles: Vec<_> = (0..workers)
-            .map(|w| {
-                let (dirs, config) = (&dirs, &config);
-                s.spawn(move || dirs.iter().skip(w).step_by(workers).filter_map(|d| measure(d, home, config, logs)).collect::<Vec<_>>())
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    let found: Vec<Found> = side_by_side(&dirs, |d| find(d, logs)).into_iter().flatten().collect();
+    // One project can have more to read than all others together, so each log is a piece of work of its own, the largest first.
+    let mut work: Vec<(&Log, bool)> = found.iter().flat_map(|f| f.sample().iter().map(|l| (l, false)).chain(f.longest().map(|l| (l, true)))).collect();
+    work.sort_by_key(|(l, _)| std::cmp::Reverse(l.1));
+    side_by_side(&work, |(log, hooks)| {
+        if *hooks {
+            logs.hooks.get(log, read_hooks);
+        } else {
+            logs.uses.get(log, count_use);
+        }
     });
+    let mut projects: Vec<Project> = side_by_side(&found, |f| measure(f, home, &config, logs)).into_iter().flatten().collect();
     projects.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.id.cmp(&b.id)));
     Report { generated: secs(SystemTime::now()), projects, features: crate::editions::FEATURES }
 }

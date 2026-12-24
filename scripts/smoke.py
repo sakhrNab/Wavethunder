@@ -108,6 +108,8 @@ def main():
         app.stop()
         app = App(home)
         step('choices survive a restart', len(app.call('/api/report')['drafts']) == 3)
+        kept = next(home.rglob('logs.json'))
+        step('remembers the logs it read, for its owner only', len(json.loads(kept.read_text())['logs']['uses']) == 6 and (os.name == 'nt' or kept.stat().st_mode & 0o77 == 0))
         before = (home / '.claude/settings.json').read_text()
         out = app.call('/api/apply', {'setups': [a]})
         step('applies all three', len(out['done']) == 3 and not out['problems'])

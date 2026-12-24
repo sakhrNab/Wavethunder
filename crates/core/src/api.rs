@@ -12,8 +12,9 @@ use crate::{
     apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     catalog, limits, own,
     controls::{Ref, State, main_folder, settings_root},
+    kept::Known,
     running::running,
-    scan::{Logs, scan_again},
+    scan::scan_again,
     store::{Change, Store},
     Scope,
 };
@@ -26,8 +27,7 @@ pub struct Api {
     data: PathBuf,
     store: Store,
     last: Report,
-    logs: Logs,
-    seen: limits::Seen,
+    known: Known,
 }
 
 type Reply = Result<Value, String>;
@@ -51,7 +51,7 @@ impl Api {
         let mut store = Store::open(&data.join("wavethunder.db"))?;
         recover(&home, &data, &mut store);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, home, data, store, logs: Logs::default(), seen: limits::Seen::default() })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), home, data, store })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -75,7 +75,8 @@ impl Api {
     pub fn get(&mut self, path: &str) -> Option<Reply> {
         Some(match path.split_once('?').unwrap_or((path, "")) {
             ("/api/report", _) => {
-                self.last = scan_again(&self.home, &self.logs);
+                self.last = scan_again(&self.home, &self.known.logs);
+                self.known.keep(&self.data);
                 self.report()
             }
             ("/api/setup", id) => self.detail(id),
@@ -93,7 +94,9 @@ impl Api {
         let logs = self.home.join(".claude/projects");
         let dirs: Vec<PathBuf> = self.last.projects.iter().filter(|p| id.is_empty() || p.id == id).map(|p| logs.join(&p.id)).collect();
         let l = layers(&self.home, &setup);
-        Ok(json!({"limits": limits::set(&l), "saved": limits::saved(&l), "first": limits::first(&l), "past": limits::past(&dirs, &self.seen)}))
+        let past = limits::past(&dirs, &self.known.seen);
+        self.known.keep(&self.data);
+        Ok(json!({"limits": limits::set(&l), "saved": limits::saved(&l), "first": limits::first(&l), "past": past}))
     }
 
     /// Every session with a setup of its own, and how it is started or continued.

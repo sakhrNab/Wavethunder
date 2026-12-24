@@ -8,17 +8,17 @@
 
 use crate::{
     controls::{Control, Layers, Ref, State},
-    scan::{Kept, Log, epoch, lines, secs},
+    kept::{Kept, Log, side_by_side},
+    scan::{epoch, lines, secs},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::{AtomicUsize, Ordering}},
-    thread,
+    sync::Arc,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -172,13 +172,19 @@ pub struct Past {
 }
 
 /// Read once, and again only after a log changed.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Seen {
     own: Kept<(u64, usize)>,
     helpers: Kept<Option<Helper>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl Seen {
+    pub(crate) fn grew(&self) -> bool {
+        self.own.grew() | self.helpers.grew()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Helper {
     from: i64,
     to: i64,
@@ -187,9 +193,8 @@ struct Helper {
 }
 
 const SESSIONS: usize = 40;
-const READERS: usize = 4;
-/// Its place in the list, how full it got and how often it was compacted, and its subagents.
-type OneLog = (usize, Arc<(u64, usize)>, Vec<Helper>);
+/// How full it got and how often it was compacted, and its subagents.
+type OneLog = (Arc<(u64, usize)>, Vec<Helper>);
 const END: u64 = 1 << 16;
 
 /// The number behind the first `"key":` of a line. Logs are large, so they are not taken apart for this.
@@ -254,23 +259,12 @@ pub fn past(dirs: &[PathBuf], seen: &Seen) -> Past {
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files.truncate(SESSIONS);
     // Logs can be hundreds of megabytes, so a few are read side by side.
-    let next = AtomicUsize::new(0);
-    let mut read: Vec<OneLog> = thread::scope(|s| {
-        let work = || {
-            let mut out = Vec::new();
-            while let Some((i, f)) = { let i = next.fetch_add(1, Ordering::Relaxed); files.get(i).map(|f| (i, f)) } {
-                let helpers = logs(&f.2.with_extension("").join("subagents")).iter().filter_map(|h| (*seen.helpers.get(h, helper)).clone()).collect();
-                out.push((i, seen.own.get(f, peak), helpers));
-            }
-            out
-        };
-        let all: Vec<_> = (0..READERS.min(files.len())).map(|_| s.spawn(work)).collect();
-        all.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    let read: Vec<OneLog> = side_by_side(&files, |f| {
+        let helpers = logs(&f.2.with_extension("").join("subagents")).iter().filter_map(|h| (*seen.helpers.get(h, helper)).clone()).collect();
+        (seen.own.get(f, peak), helpers)
     });
-    read.sort_by_key(|r| r.0);
     let mut out = Past::default();
-    for (i, own, helpers) in read {
-        let f = &files[i];
+    for (f, (own, helpers)) in files.iter().zip(read) {
         // Without an answer there was no session to speak of.
         if own.0 == 0 {
             continue;
