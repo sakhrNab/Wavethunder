@@ -5,6 +5,7 @@ use std::{fs, path::PathBuf};
 use wavethunder_core::{
     apply::{apply, apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     controls::{self, Control, Ref, State},
+    own,
     store::{ChangeItem, Store},
 };
 
@@ -576,4 +577,63 @@ fn a_plugin_pinned_by_hand_since_then_is_left_alone() {
     h.put("a/.claude/settings.local.json", &json!({"enabledPlugins":{"p@m":["2.0.0"]}}));
     assert_eq!(undo(&h.0, &data, &mut s).unwrap().problems.len(), 1);
     assert_eq!(h.json("a/.claude/settings.local.json"), json!({"enabledPlugins":{"p@m":["2.0.0"]}}));
+}
+
+#[test]
+fn a_limit_is_applied_undone_and_reset_like_every_other_switch() {
+    let h = Home::new("limits");
+    let (data, a) = (data_dir(&h.0), h.path("a"));
+    let mut s = Store::open(&data.join("w.db")).unwrap();
+    let limit = |k: &str| Ref::new(Control::Limit, k);
+    let (together, window) = (limit("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"), limit("autoCompactWindow"));
+    h.put(".claude/settings.json", &json!({"env":{"TOKEN":"keep","CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS":"8"}}));
+    fs::create_dir_all(h.0.join("a/.claude")).unwrap();
+    h.put("a/.claude/settings.local.json", &json!({"autoCompactWindow": 300_000}));
+    let before = h.json("a/.claude/settings.local.json");
+    assert_eq!(layers(&h.0, &a).inherited(&together), State::Number(8));
+    assert_eq!(layers(&h.0, &a).inherited(&window), State::Inherit);
+
+    assert!(choose(&h.0, &mut s, &a, vec![(window.clone(), Some(State::Number(5)))]).is_err());
+    assert!(choose(&h.0, &mut s, &a, vec![(limit("TOKEN"), Some(State::Number(5)))]).is_err());
+    choose(&h.0, &mut s, &a, vec![(together.clone(), Some(State::Number(3))), (window.clone(), Some(State::Number(150_000))), (limit("CLAUDE_CODE_SUBAGENT_MODEL"), Some(State::Model("haiku")))]).unwrap();
+    let out = apply(&h.0, &data, &mut s, &a).unwrap();
+    assert_eq!((out.done.len(), out.problems.len()), (3, 0));
+    assert_eq!(h.json("a/.claude/settings.local.json"), json!({"autoCompactWindow":150_000,"env":{"CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS":"3","CLAUDE_CODE_SUBAGENT_MODEL":"haiku"}}));
+    assert_eq!(h.json(".claude/settings.json")["env"]["TOKEN"], "keep");
+    assert_eq!(layers(&h.0, &a).set().len(), 3);
+    undo(&h.0, &data, &mut s).unwrap();
+    assert_eq!(h.json("a/.claude/settings.local.json"), before);
+    redo(&h.0, &data, &mut s).unwrap();
+    assert_eq!(layers(&h.0, &a).own(&together), State::Number(3));
+}
+
+#[test]
+fn one_session_gets_its_own_file_and_nothing_of_claude_code_changes() {
+    let h = Home::new("own");
+    let (data, a) = (data_dir(&h.0), h.path("a"));
+    let mut s = Store::open(&data.join("w.db")).unwrap();
+    let id = "3f2b8a10-0c4d-4e6f-8a9b-1c2d3e4f5a6b";
+    let was = (h.text(".claude.json"), h.text(".claude/settings.json"));
+    let paint = Ref::new(Control::Skill, "paint");
+    own::choose(&h.0, &data, &mut s, &a, id, vec![(mail(), Some(State::Off)), (paint.clone(), Some(State::Off)), (Ref::new(Control::Skill, "global"), Some(State::On))]).unwrap();
+    let file = own::file(&data, id);
+    let read = || serde_json::from_str::<Value>(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(read(), json!({"skillOverrides":{"global":"on","paint":"off"},"deniedMcpServers":[{"serverName":mail().key}]}));
+    assert_eq!((h.text(".claude.json"), h.text(".claude/settings.json")), was);
+    assert!(!h.0.join("a/.claude/settings.local.json").exists());
+
+    // The same as the project says is no choice, and what the project blocks one session cannot bring back.
+    own::choose(&h.0, &data, &mut s, &a, id, vec![(paint, Some(State::On))]).unwrap();
+    assert_eq!(s.own(id).unwrap().unwrap().picks.len(), 2);
+    choose(&h.0, &mut s, &a, vec![(mail(), Some(State::Off))]).unwrap();
+    apply(&h.0, &data, &mut s, &a).unwrap();
+    assert!(own::choose(&h.0, &data, &mut s, &a, "0f2b8a10-0c4d-4e6f-8a9b-1c2d3e4f5a6b", vec![(mail(), Some(State::On))]).is_err() || s.own("0f2b8a10-0c4d-4e6f-8a9b-1c2d3e4f5a6b").unwrap().unwrap().picks.is_empty());
+    assert!(own::choose(&h.0, &data, &mut s, &a, "../../x", vec![]).is_err());
+
+    assert!(!own::started(&h.0, id));
+    fs::create_dir_all(h.0.join(".claude/projects/a")).unwrap();
+    fs::write(h.0.join(format!(".claude/projects/a/{id}.jsonl")), "{}").unwrap();
+    assert!(own::started(&h.0, id));
+    own::forget(&data, &s, id).unwrap();
+    assert!(!file.exists() && s.own(id).unwrap().is_none());
 }

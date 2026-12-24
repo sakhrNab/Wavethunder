@@ -27,6 +27,8 @@ pub const FEATURES: &[Feature] = &[
     feature("startup", "See what every project loads", Edition::Free, true),
     feature("hooks", "See what hooks add", Edition::Free, true),
     feature("switches", "Turn things on or off per project", Edition::Free, true),
+    feature("limits", "Limits per project, over what sessions really did", Edition::Free, true),
+    feature("own_session", "A setup for one session only", Edition::Free, true),
     feature("undo", "Versions, undo and resets", Edition::Free, true),
     feature("edit", "Edit skills, instructions and memory", Edition::Free, true),
     feature("timeline", "Timeline of what was on, where", Edition::Free, true),

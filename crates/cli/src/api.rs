@@ -4,13 +4,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
 };
 use wavethunder_core::{
     Project, Report,
     apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
-    catalog,
+    catalog, limits, own,
     controls::{Ref, State, main_folder, settings_root},
     running::running,
     scan::{Logs, scan_again},
@@ -27,6 +27,7 @@ pub struct Api {
     store: Store,
     last: Report,
     logs: Logs,
+    seen: limits::Seen,
 }
 
 type Reply = Result<Value, String>;
@@ -45,11 +46,12 @@ fn value(v: impl Serialize) -> Reply {
 
 impl Api {
     pub fn new(home: PathBuf) -> Result<Self, String> {
-        let data = data_dir(&home);
+        // Another folder keeps a trial version away from the person's own history.
+        let data = env::var_os("WAVETHUNDER_DATA").map_or_else(|| data_dir(&home), PathBuf::from);
         let mut store = Store::open(&data.join("wavethunder.db"))?;
         recover(&home, &data, &mut store);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: wavethunder_core::editions::FEATURES }, home, data, store, logs: Logs::default() })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: wavethunder_core::editions::FEATURES }, home, data, store, logs: Logs::default(), seen: limits::Seen::default() })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -77,10 +79,30 @@ impl Api {
                 self.report()
             }
             ("/api/setup", id) => self.detail(id),
+            ("/api/limits", id) => self.limits(id),
+            ("/api/own", _) => self.owns(),
             ("/api/running", _) => value(running(&self.home, &self.last.projects)),
             ("/api/timeline", _) => catalog::timeline(&self.home, &self.last.projects, &mut self.store).and_then(value),
             _ => return None,
         })
+    }
+
+    /// The limits of one setup, and what its sessions did. For the global setup: those of every project.
+    fn limits(&self, id: &str) -> Reply {
+        let setup = self.setup(id)?;
+        let logs = self.home.join(".claude/projects");
+        let dirs: Vec<PathBuf> = self.last.projects.iter().filter(|p| id.is_empty() || p.id == id).map(|p| logs.join(&p.id)).collect();
+        Ok(json!({"limits": limits::set(&layers(&self.home, &setup)), "past": limits::past(&dirs, &self.seen)}))
+    }
+
+    /// Every session with a setup of its own, and how it is started or continued.
+    fn owns(&self) -> Reply {
+        let one = |o: &own::Own| {
+            let started = own::started(&self.home, &o.session);
+            let project = self.last.projects.iter().find(|p| p.cwd.to_string_lossy() == o.setup).map(|p| p.id.as_str());
+            json!({"session": o.session, "project": project, "made_at": o.made_at, "started": started, "command": own::command(&self.data, o, started), "picks": o.picks})
+        };
+        Ok(self.store.owns()?.iter().map(one).collect())
     }
 
     fn report(&self) -> Reply {
@@ -169,6 +191,13 @@ impl Api {
                 choose(&self.home, &mut self.store, &s, picks.into_iter().map(|p| (p.what, p.state)).collect())?;
                 Ok(Value::Null)
             }),
+            "/api/own" => setup.and_then(|s| {
+                let picks: Vec<Pick> = serde_json::from_value(body["picks"].clone()).map_err(|_| "Those choices could not be read.")?;
+                let session = body["session"].as_str().ok_or("Which session?")?;
+                own::choose(&self.home, &self.data, &mut self.store, &s, session, picks.into_iter().map(|p| (p.what, p.state)).collect())?;
+                self.owns()
+            }),
+            "/api/own-forget" => body["session"].as_str().ok_or_else(|| "Which session?".to_string()).and_then(|s| own::forget(&self.data, &self.store, s)).and_then(|()| self.owns()),
             "/api/apply" => {
                 let ids: Vec<String> = body["setups"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
                 let paths = ids.iter().map(|i| self.setup(i)).collect::<Result<Vec<_>, _>>();

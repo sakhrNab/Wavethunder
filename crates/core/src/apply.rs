@@ -57,7 +57,7 @@ pub fn choose(home: &Path, store: &mut Store, setup: &str, picks: Vec<(Ref, Opti
         }
         let s = s.filter(|s| *s != l.own(&r));
         // In the global setup, "nothing set" is a valid way back even though it is not offered.
-        if s.is_some_and(|s| s != State::Inherit && !l.choices(&r).contains(&s)) {
+        if s.is_some_and(|s| s != State::Inherit && !l.allows(&r, s)) {
             return Err(format!("{} cannot be set that way here.", r.key));
         }
         out.push((r, s));

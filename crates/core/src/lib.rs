@@ -8,6 +8,8 @@ pub mod apply;
 pub mod catalog;
 pub mod controls;
 pub mod editions;
+pub mod limits;
+pub mod own;
 pub mod running;
 pub mod scan;
 pub mod startup;

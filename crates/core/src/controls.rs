@@ -6,10 +6,12 @@
 //! - servers from `.mcp.json`: `disabledMcpjsonServers`
 //! - connectors and all other MCP servers: the project's `disabledMcpServers` in `~/.claude.json`,
 //!   the list `/mcp` writes. A project-level `deniedMcpServers` is not enforced, so it is not used.
+//! - limits: see `limits`
 //!   Tried with Claude Code 2.1.358: that part is filed under the repository's main folder, and it
 //!   counts in every subfolder and worktree of the repository.
 
-use serde::{Deserialize, Serialize};
+use crate::limits;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -27,11 +29,11 @@ pub enum Control {
     Memory,
     Hooks,
     Agent,
+    Limit,
 }
 
 /// `Inherit` means this project has no entry of its own and follows the global setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Inherit,
     On,
@@ -40,6 +42,55 @@ pub enum State {
     /// Skills only: hidden from Claude, still there when typed as a command.
     Manual,
     Off,
+    /// Limits only: a number, or the name of a model. Written as `=3` and `=haiku`.
+    Number(u32),
+    Model(&'static str),
+    /// Limits only: something Claude Code may know and Wavethunder does not offer, such as one exact model.
+    Other,
+}
+
+impl State {
+    pub fn text(self) -> String {
+        match self {
+            Self::Inherit => "inherit",
+            Self::On => "on",
+            Self::Name => "name",
+            Self::Manual => "manual",
+            Self::Off => "off",
+            Self::Other => "other",
+            Self::Number(n) => return format!("={n}"),
+            Self::Model(m) => return format!("={m}"),
+        }
+        .into()
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "inherit" => Self::Inherit,
+            "on" => Self::On,
+            "name" => Self::Name,
+            "manual" => Self::Manual,
+            "off" => Self::Off,
+            "other" => Self::Other,
+            _ => {
+                let v = s.strip_prefix('=')?;
+                v.parse().map(Self::Number).ok().or_else(|| limits::MODELS.iter().find(|m| **m == v).map(|m| Self::Model(m)))?
+            }
+        })
+    }
+}
+
+impl Serialize for State {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.text())
+    }
+}
+
+impl<'de> Deserialize<'de> for State {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Self::parse(&s).ok_or_else(|| serde::de::Error::custom("not a state"))
+    }
 }
 
 macro_rules! words {
@@ -51,8 +102,7 @@ macro_rules! words {
     };
 }
 words!(Control, Control::Skill => "skill", Control::Plugin => "plugin", Control::Server => "server", Control::McpJson => "mcpjson",
-    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent");
-words!(State, State::Inherit => "inherit", State::On => "on", State::Name => "name", State::Manual => "manual", State::Off => "off");
+    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Limit => "limit");
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Ref {
@@ -181,6 +231,7 @@ impl Layers {
         let l = &self.local;
         let mut all: Vec<Ref> = keys(&l["skillOverrides"]).into_iter().map(|k| Ref::new(Control::Skill, k)).collect();
         all.extend([Ref::new(Control::Memory, "auto"), Ref::new(Control::Hooks, "all")]);
+        all.extend(limits::LIMITS.iter().map(|x| Ref::new(Control::Limit, x.key)));
         // In the global setup a plugin that is not set is off, so clearing those would not be a default.
         if !self.global {
             all.extend(keys(&l["enabledPlugins"]).into_iter().map(|k| Ref::new(Control::Plugin, k)));
@@ -199,7 +250,12 @@ impl Layers {
             return if denied { State::Off } else { State::On };
         }
         let layers: &[&Value] = if self.global { &[] } else { &[&self.shared, &self.user] };
-        layers.iter().map(|l| read(l, r)).find(|s| *s != State::Inherit).unwrap_or(if r.control == Control::Plugin { State::Off } else { State::On })
+        layers.iter().map(|l| read(l, r)).find(|s| *s != State::Inherit).unwrap_or(match r.control {
+            Control::Plugin => State::Off,
+            // Nothing says so, thus Claude Code decides.
+            Control::Limit => State::Inherit,
+            _ => State::On,
+        })
     }
 
     /// Whether the settings file shared with the project's team decides, before the global one.
@@ -217,6 +273,21 @@ impl Layers {
         }
     }
 
+    /// Whether a person may set this here.
+    pub fn allows(&self, r: &Ref, s: State) -> bool {
+        if r.control == Control::Limit { s == State::Inherit || limits::allows(&r.key, s) } else { self.choices(r).contains(&s) }
+    }
+
+    /// The same for one session. What the files block it cannot bring back, for those lists only add up.
+    pub fn allows_in_session(&self, r: &Ref, s: State) -> bool {
+        match r.control {
+            Control::Limit => limits::allows(&r.key, s),
+            Control::Skill => matches!(s, State::On | State::Name | State::Manual | State::Off),
+            c if additive(c) => s == State::Off && self.effective(r, self.own(r)) != State::Off,
+            _ => matches!(s, State::On | State::Off),
+        }
+    }
+
     /// The states a person may choose here. Empty when Claude Code offers no switch at this level.
     pub fn choices(&self, r: &Ref) -> Vec<State> {
         if self.global {
@@ -224,6 +295,7 @@ impl Layers {
             return match r.control {
                 Control::Skill => vec![State::On, State::Name, State::Manual, State::Off],
                 Control::Plugin | Control::Memory | Control::Hooks => vec![State::On, State::Off],
+                // A limit has no fixed states: see `allows`.
                 _ => vec![],
             };
         }
@@ -232,6 +304,7 @@ impl Layers {
         }
         match r.control {
             Control::Skill => vec![State::Inherit, State::On, State::Name, State::Manual, State::Off],
+            Control::Limit => vec![],
             _ => vec![State::Inherit, State::On, State::Off],
         }
     }
@@ -270,6 +343,7 @@ pub fn read(v: &Value, r: &Ref) -> State {
         Control::Instructions => listed(&v["claudeMdExcludes"], &r.key),
         Control::Agent => listed(&v["permissions"]["deny"], &agent_rule(&r.key)),
         Control::Server => listed(&v["disabledMcpServers"], &r.key),
+        Control::Limit => limits::read(v, &r.key),
     }
 }
 
@@ -333,6 +407,7 @@ pub fn write(v: &mut Value, r: &Ref, s: State) -> Result<(), String> {
                 State::Name => Some("name-only"),
                 State::Manual => Some("user-invocable-only"),
                 State::Off => Some("off"),
+                _ => return Err("A skill has no such state.".into()),
             };
             put(v, "skillOverrides", &r.key, word.map(Value::from))
         }
@@ -365,6 +440,19 @@ pub fn write(v: &mut Value, r: &Ref, s: State) -> Result<(), String> {
             Ok(())
         }
         Control::Server => list(object(v, "The project")?, "disabledMcpServers", &r.key, off),
+        Control::Limit => {
+            let l = limits::find(&r.key).ok_or("That limit is not known.")?;
+            let new = limits::value(l, s);
+            if l.env {
+                return put(v, "env", &r.key, new);
+            }
+            let top = object(v, "The settings file")?;
+            match new {
+                Some(x) => top.insert(r.key.clone(), x),
+                None => top.shift_remove(&r.key),
+            };
+            Ok(())
+        }
     }
 }
 
@@ -397,6 +485,7 @@ fn place(r: &Ref) -> (&'static [&'static str], String) {
         Control::Instructions => (&["claudeMdExcludes"], r.key.clone()),
         Control::Agent => (&["permissions", "deny"], agent_rule(&r.key)),
         Control::Server => (&["disabledMcpServers"], r.key.clone()),
+        Control::Limit => (if limits::find(&r.key).is_some_and(|l| l.env) { &["env"] } else { &[] }, r.key.clone()),
     }
 }
 

@@ -74,16 +74,16 @@ pub struct Logs {
     uses: Kept<BTreeMap<String, usize>>,
     hooks: Kept<Hooks>,
 }
-struct Kept<T>(Mutex<BTreeMap<PathBuf, (u64, u64, Arc<T>)>>);
+pub(crate) struct Kept<T>(Mutex<BTreeMap<PathBuf, (u64, u64, Arc<T>)>>);
 impl<T> Default for Kept<T> {
     fn default() -> Self {
         Kept(Mutex::default())
     }
 }
 /// Changed at, bytes, path.
-type Log = (u64, u64, PathBuf);
+pub(crate) type Log = (u64, u64, PathBuf);
 impl<T> Kept<T> {
-    fn get(&self, log: &Log, read: impl Fn(&Path) -> T) -> Arc<T> {
+    pub(crate) fn get(&self, log: &Log, read: impl Fn(&Path) -> T) -> Arc<T> {
         let known = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&log.2).filter(|k| (k.0, k.1) == (log.0, log.1)).map(|k| k.2.clone());
         known.unwrap_or_else(|| {
             let new = Arc::new(read(&log.2));
@@ -124,7 +124,7 @@ pub(crate) fn secs(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn lines(path: &Path) -> impl Iterator<Item = String> {
+pub(crate) fn lines(path: &Path) -> impl Iterator<Item = String> {
     fs::File::open(path)
         .ok()
         .into_iter()
@@ -133,7 +133,7 @@ fn lines(path: &Path) -> impl Iterator<Item = String> {
 }
 
 /// Seconds since 1970 of a time like `2026-12-24T16:40:00.123Z`.
-fn epoch(t: &str) -> Option<i64> {
+pub(crate) fn epoch(t: &str) -> Option<i64> {
     let n = |a: usize, b: usize| t.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     // Days since 1970, with the year starting in March so that leap days come last.

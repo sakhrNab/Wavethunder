@@ -4,7 +4,7 @@
 //! every applied change with its value or text before and after. Claude Code's files stay the truth for what
 //! is switched on now, so they are read each time and never copied in here.
 
-use crate::controls::{Control, Old, Ref, State};
+use crate::{controls::{Control, Old, Ref, State}, own::{Own, Pick}};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path, time::Duration};
@@ -119,6 +119,57 @@ ALTER TABLE place ADD COLUMN going_line INTEGER;       -- the line that will be 
 ALTER TABLE change_items ADD COLUMN root TEXT;         -- the folder whose settings hold the switch; folders of one repository share it
 ", "
 ALTER TABLE change_files ADD COLUMN real TEXT;         -- the file behind any link, as it was at that moment
+", "
+-- Limits: one more kind of switch, whose state is a value such as '=3'. SQLite cannot widen a check, so the
+-- three tables that have one are made anew.
+CREATE TABLE resources_new (
+  id INTEGER PRIMARY KEY,
+  control TEXT NOT NULL CHECK (control IN ('skill','plugin','server','mcpjson','instructions','memory','hooks','agent','limit')),
+  key TEXT NOT NULL,                     -- the exact name Claude Code uses
+  UNIQUE (control, key)
+) STRICT;
+INSERT INTO resources_new SELECT id, control, key FROM resources;
+DROP TABLE resources;
+ALTER TABLE resources_new RENAME TO resources;
+
+CREATE TABLE drafts_new (                -- chosen, not applied yet
+  setup_id INTEGER NOT NULL REFERENCES setups(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id),
+  state TEXT NOT NULL CHECK (state IN ('inherit','on','name','manual','off') OR state GLOB '=*'),
+  chosen_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (setup_id, resource_id)
+) STRICT, WITHOUT ROWID;
+INSERT INTO drafts_new SELECT setup_id, resource_id, state, chosen_at FROM drafts;
+DROP TABLE drafts;
+ALTER TABLE drafts_new RENAME TO drafts;
+
+CREATE TABLE change_items_new (
+  change_id INTEGER NOT NULL REFERENCES changes(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id),
+  before TEXT NOT NULL CHECK (before IN ('inherit','on','name','manual','off','other') OR before GLOB '=*'),
+  after TEXT NOT NULL CHECK (after IN ('inherit','on','name','manual','off','other') OR after GLOB '=*'),
+  old TEXT,                              -- exactly what stood in the file before, as JSON
+  new TEXT,                              -- and afterwards
+  root TEXT,                             -- the folder whose settings hold the switch; folders of one repository share it
+  PRIMARY KEY (change_id, resource_id)
+) STRICT, WITHOUT ROWID;
+INSERT INTO change_items_new SELECT change_id, resource_id, before, after, old, new, root FROM change_items;
+DROP TABLE change_items;
+ALTER TABLE change_items_new RENAME TO change_items;
+
+CREATE TABLE own_sessions (              -- a session with a setup of its own, beside that of its project
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL UNIQUE,          -- the id Claude Code knows it by, or will once it is started
+  setup_id INTEGER NOT NULL REFERENCES setups(id) ON DELETE CASCADE,
+  made_at INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+CREATE TABLE own_picks (
+  own_id INTEGER NOT NULL REFERENCES own_sessions(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id),
+  state TEXT NOT NULL CHECK (state IN ('on','name','manual','off') OR state GLOB '=*'),
+  chosen_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (own_id, resource_id)
+) STRICT, WITHOUT ROWID;
 "];
 
 pub struct Store {
@@ -224,7 +275,8 @@ impl Store {
     fn prepare(mut db: Connection) -> Res<Self> {
         db.busy_timeout(Duration::from_secs(5)).map_err(say)?;
         db.pragma_update(None, "journal_mode", "WAL").map_err(say)?;
-        db.pragma_update(None, "foreign_keys", true).map_err(say)?;
+        // Off while tables are made anew, as SQLite asks for: https://sqlite.org/lang_altertable.html#otheralter
+        db.pragma_update(None, "foreign_keys", false).map_err(say)?;
         let at: usize = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map_err(say)?.try_into().unwrap_or(0);
         if at > STEPS.len() {
             return Err("This database was made by a newer Wavethunder. Update the app to open it.".into());
@@ -234,10 +286,14 @@ impl Store {
             // Another window may have done this step while we waited.
             if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map_err(say)? == i as i64 {
                 tx.execute_batch(step).map_err(say)?;
+                if tx.prepare("PRAGMA foreign_key_check").and_then(|mut q| q.exists([])).map_err(say)? {
+                    return Err("Wavethunder's own database does not fit together, so it was left as it is.".into());
+                }
                 tx.pragma_update(None, "user_version", (i + 1) as i64).map_err(say)?;
             }
             tx.commit().map_err(say)?;
         }
+        db.pragma_update(None, "foreign_keys", true).map_err(say)?;
         Ok(Self { db })
     }
 
@@ -251,7 +307,7 @@ impl Store {
                 Some(st) => tx.execute(
                     "INSERT INTO drafts (setup_id, resource_id, state) VALUES (?1, ?2, ?3)
                      ON CONFLICT DO UPDATE SET state = excluded.state, chosen_at = unixepoch()",
-                    params![s, id, st.as_str()],
+                    params![s, id, st.text()],
                 ),
                 None => tx.execute("DELETE FROM drafts WHERE setup_id = ?1 AND resource_id = ?2", params![s, id]),
             }
@@ -277,6 +333,49 @@ impl Store {
             out.entry(path).or_default().insert(r, s);
         }
         Ok(out)
+    }
+
+    /// Saves choices for one session. `None` forgets a choice.
+    pub fn own_choose(&mut self, setup: &str, session: &str, picks: &[(Ref, Option<State>)]) -> Res<()> {
+        let tx = self.db.transaction().map_err(say)?;
+        let s = setup_id(&tx, setup)?;
+        tx.execute("INSERT INTO own_sessions (session, setup_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", params![session, s]).map_err(say)?;
+        let own: i64 = tx.query_row("SELECT id FROM own_sessions WHERE session = ?1", [session], |r| r.get(0)).map_err(say)?;
+        for (r, state) in picks {
+            let id = resource_id(&tx, r)?;
+            match state {
+                Some(st) => tx.execute(
+                    "INSERT INTO own_picks (own_id, resource_id, state) VALUES (?1, ?2, ?3)
+                     ON CONFLICT DO UPDATE SET state = excluded.state, chosen_at = unixepoch() WHERE state <> excluded.state",
+                    params![own, id, st.text()],
+                ),
+                None => tx.execute("DELETE FROM own_picks WHERE own_id = ?1 AND resource_id = ?2", params![own, id]),
+            }
+            .map_err(say)?;
+        }
+        tx.commit().map_err(say)
+    }
+
+    pub fn own_forget(&self, session: &str) -> Res<()> {
+        self.db.execute("DELETE FROM own_sessions WHERE session = ?1", [session]).map_err(say).map(|_| ())
+    }
+
+    pub fn own(&self, session: &str) -> Res<Option<Own>> {
+        Ok(self.owns()?.into_iter().find(|o| o.session == session))
+    }
+
+    /// Every session with a setup of its own, newest first.
+    pub fn owns(&self) -> Res<Vec<Own>> {
+        let mut q = self.db.prepare_cached("SELECT o.id, o.session, s.path, o.made_at FROM own_sessions o JOIN setups s ON s.id = o.setup_id ORDER BY o.id DESC").map_err(say)?;
+        let heads: Vec<(i64, Own)> = q.query_map([], |r| Ok((r.get(0)?, Own { session: r.get(1)?, setup: r.get(2)?, made_at: r.get(3)?, picks: Vec::new() }))).and_then(Iterator::collect).map_err(say)?;
+        let mut q = self.db.prepare_cached("SELECT r.control, r.key, p.state, p.chosen_at FROM own_picks p JOIN resources r ON r.id = p.resource_id WHERE p.own_id = ?1 ORDER BY r.control, r.key").map_err(say)?;
+        heads
+            .into_iter()
+            .map(|(id, o)| {
+                let picks = q.query_map([id], |r| Ok(Pick { what: get_ref(r, 0)?, state: get_state(r, 2)?, at: r.get(3)? })).and_then(Iterator::collect).map_err(say)?;
+                Ok(Own { picks, ..o })
+            })
+            .collect()
     }
 
     /// Starts a version on top of where the person is. `close` ends it.
@@ -351,7 +450,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO change_items (change_id, resource_id, before, after, old, new, root) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT DO UPDATE SET before = excluded.before, old = excluded.old, new = excluded.new",
-                params![change, id, i.before.as_str(), i.after.as_str(), json(&i.old)?, json(&i.new)?, i.root],
+                params![change, id, i.before.text(), i.after.text(), json(&i.old)?, json(&i.new)?, i.root],
             )
             .map_err(say)?;
         }
@@ -367,7 +466,7 @@ impl Store {
         for i in &all {
             let id = resource_id(&tx, &i.what)?;
             if kept.iter().any(|x| x.what == i.what) {
-                tx.execute("DELETE FROM drafts WHERE setup_id = (SELECT setup_id FROM changes WHERE id = ?1) AND resource_id = ?2 AND state = ?3", params![change, id, i.after.as_str()])
+                tx.execute("DELETE FROM drafts WHERE setup_id = (SELECT setup_id FROM changes WHERE id = ?1) AND resource_id = ?2 AND state = ?3", params![change, id, i.after.text()])
             } else {
                 tx.execute("DELETE FROM change_items WHERE change_id = ?1 AND resource_id = ?2", params![change, id])
             }

@@ -137,6 +137,18 @@ def main():
         step('goes back to before the first change', note.read_text() == old and read('code/alpha/.claude/settings.local.json') == {})
         app.call('/api/goto', {'version': v[0]['id']})
         step('and forward again, without what was undone when that version was made', note.read_text() == 'Short.' and read('code/alpha/.claude/settings.local.json') == {})
+        lim = lambda i='': {x['key']: x for x in app.call('/api/limits?' + i)['limits']}
+        step('reads the limits and what sessions did', lim(a)['autoCompactWindow']['own'] == 'inherit' and [x['peak'] for x in app.call('/api/limits?' + a)['past']['sessions']] and len(app.call('/api/limits?')['past']['sessions']) == 6)
+        app.call('/api/draft', {'setup': '', 'picks': [{'control': 'limit', 'key': 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS', 'state': '=3'}]})
+        app.call('/api/apply', {'setups': ['']})
+        step('a global limit reaches the project and spares the other variables', lim(a)['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']['inherited'] == '=3' and read('.claude/settings.json')['env'] == {'TOKEN': 'keep', 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS': '3'})
+        one, was = '3f2b8a10-0c4d-4e6f-8a9b-1c2d3e4f5a6b', (home / '.claude.json').read_text()
+        own = app.call('/api/own', {'setup': a, 'session': one, 'picks': [{'control': 'server', 'key': 'claude.ai Mail MCP', 'state': 'off'}, {'control': 'limit', 'key': 'autoCompactWindow', 'state': '=150000'}]})
+        path = re.search(r"--settings '(.+)'", own[0]['command']).group(1) if isinstance(own, list) else ''
+        step('one session gets its own file and command', path and json.loads(pathlib.Path(path).read_text()) == {'deniedMcpServers': [{'serverName': 'claude.ai Mail MCP'}], 'autoCompactWindow': 150000} and f'--session-id {one}' in own[0]['command'])
+        step('and nothing of Claude Code changed for it', (home / '.claude.json').read_text() == was and read('code/alpha/.claude/settings.local.json') == {})
+        step('refuses an id that is a path', app.call('/api/own', {'setup': a, 'session': '../../x', 'picks': []}) == 422)
+        step('forgets it with its file', app.call('/api/own-forget', {'session': one}) == [] and not pathlib.Path(path).exists())
         t = app.call('/api/timeline')
         names = lambda i: {t['things'][x]['name'] for l in t['projects'] if l['id'] == i for x in l['sessions'][0][2]}
         step('the timeline knows what each session loaded', all(len(l['sessions']) == 3 for l in t['projects']) and 'only-alpha' in names(a) and 'only-alpha' not in names(b))
