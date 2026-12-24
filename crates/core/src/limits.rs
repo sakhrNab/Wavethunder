@@ -17,7 +17,8 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::{AtomicUsize, Ordering}},
+    thread,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -161,6 +162,7 @@ struct Helper {
 }
 
 const SESSIONS: usize = 40;
+const READERS: usize = 4;
 const END: u64 = 1 << 16;
 
 /// The number behind the first `"key":` of a line. Logs are large, so they are not taken apart for this.
@@ -173,9 +175,9 @@ fn number_after(line: &str, key: &str) -> Option<u64> {
 fn peak(path: &Path) -> (u64, usize) {
     let (mut most, mut compactions) = (0, 0);
     for line in lines(path) {
-        if line.contains("\"type\":\"assistant\"") {
+        if line.contains("\"assistant\"") {
             most = most.max(["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| number_after(&line, k)).sum());
-        } else if line.contains("\"subtype\":\"compact_boundary\"") {
+        } else if line.contains("\"compact_boundary\"") {
             compactions += 1;
         }
     }
@@ -223,14 +225,29 @@ fn logs(dir: &Path) -> Vec<Log> {
 pub fn past(dirs: &[PathBuf], seen: &Seen) -> Past {
     let mut files: Vec<Log> = dirs.iter().flat_map(|d| logs(d)).collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.truncate(SESSIONS);
+    // Logs can be hundreds of megabytes, so a few are read side by side.
+    let next = AtomicUsize::new(0);
+    let mut read: Vec<(usize, Arc<(u64, usize)>, Vec<Helper>)> = thread::scope(|s| {
+        let work = || {
+            let mut out = Vec::new();
+            while let Some((i, f)) = { let i = next.fetch_add(1, Ordering::Relaxed); files.get(i).map(|f| (i, f)) } {
+                let helpers = logs(&f.2.with_extension("").join("subagents")).iter().filter_map(|h| (*seen.helpers.get(h, helper)).clone()).collect();
+                out.push((i, seen.own.get(f, peak), helpers));
+            }
+            out
+        };
+        let all: Vec<_> = (0..READERS.min(files.len())).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    read.sort_by_key(|r| r.0);
     let mut out = Past::default();
-    for f in files.iter().take(SESSIONS) {
-        let own: Arc<(u64, usize)> = seen.own.get(f, peak);
+    for (i, own, helpers) in read {
+        let f = &files[i];
         // Without an answer there was no session to speak of.
         if own.0 == 0 {
             continue;
         }
-        let helpers: Vec<Helper> = logs(&f.2.with_extension("").join("subagents")).iter().filter_map(|h| (*seen.helpers.get(h, helper)).clone()).collect();
         for h in &helpers {
             *out.models.entry(h.model.clone()).or_default() += 1;
         }
