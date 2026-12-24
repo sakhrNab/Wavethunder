@@ -24,12 +24,13 @@ python3 scripts/smoke.py        # checks the built app against an invented home 
 
 - The startup total of a session is the real number Claude Code recorded.
 - The size of each part is estimated from its length.
-- "No use found" covers the last 40 sessions of a project. Sessions run by helpers are not read.
+- "No use found" is only said where at least 10 of a project's last 40 sessions loaded a thing and none used it.
+  Sessions run by helpers are not read.
 
 ## Privacy
 
-Everything stays on your computer and the app makes no network requests. Lists show names and sizes
-only. The text of a skill, instruction, memory or hook is read when you open that item; if you edit it,
+Everything stays on your computer and the app itself makes no network requests. To show which sessions are open
+it asks the Claude Code installed on your computer (`claude agents --json`). Lists show names and sizes only. The text of a skill, instruction, memory or hook is read when you open that item; if you edit it,
 the old and new text are kept in the app's database so you can undo. Conversations are never shown.
 The browser version answers this computer only and needs a new key each time it starts.
 
