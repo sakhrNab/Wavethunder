@@ -36,9 +36,11 @@ mail program (kinds), city lights at night (board), a river seen from above with
 6. One big thing per page. Headline 38px, body 15px, nothing under 13px. No cut-off names, no empty half.
 7. Every control comes from `ui/src/ui/controls.tsx`. No native control, no look of its own on a page.
 8. Motion plays once, under two seconds, and shows what changed. Reduced motion shows the end. One exception: the
-   data in the bolt keeps running (`ui/src/ui/flow.tsx`). Its letters are the names and tokens of what really loads in
-   that branch, digits where the log has no name. Shape and thickness stay those of the tokens. It rests when scrolled
-   away and stands still with reduced motion.
+   bolt lives (`ui/src/ui/flow.tsx`). It is light made of data: its letters are the names and tokens of what really loads
+   in that branch, digits where the log has no name. Thickness stays the share of the tokens. A strike runs down a branch
+   every few seconds and lights up the group it lands on. The hairs of light at its turns mean nothing and stay clear of
+   the words. All of it is one canvas, because Safari and the Mac app do not blur parts of a drawing. It rests when
+   scrolled away, slows down behind other windows and stands still with reduced motion.
 9. Designed for 1494 by 797, then 1385 by 780, 1177 by 710 and 1900 by 1000.
 
 10. **Every change is told in red and green, on every page**: `−` was there, `+` is there now, the sign as well as the

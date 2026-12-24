@@ -70,12 +70,6 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--c); color: #fff; box-shadow: 0 0 0 4px #0d2028, 0 0 30px 4px rgb(247 226 92 / .32); transition: background .3s, box-shadow .3s; }
 .core .mark { background: #2a4b58; box-shadow: 0 0 0 4px #0d2028; }
 .mark.out, .landing.out .mark { background: var(--track); color: var(--muted); box-shadow: 0 0 0 4px #0d2028, inset 0 0 0 1.5px var(--line-strong); }
-.sky { display: block; overflow: visible; pointer-events: none; }
-.sky path { transition: d .45s cubic-bezier(.2, .8, .2, 1); }
-.dark { fill: #234552; }
-.halo { fill: #f7e25c; opacity: .34; filter: blur(22px); }
-.shine { fill: #f7e25c; opacity: .9; filter: blur(3px); }
-.lit { fill: #fff6c4; }
 
 /* Only for screen readers. */
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

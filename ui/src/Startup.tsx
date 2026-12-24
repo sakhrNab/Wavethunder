@@ -3,13 +3,13 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
 import { Against } from './Against'
-import { body, strike, thick } from './bolt'
+import { strike, thick } from './bolt'
 import { useGround } from './Changes'
 import { Cut, unusedIn } from './Cut'
 import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, spelled, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
 import { Button, Icon, type IconName, Name, Switch } from './ui/controls'
 import { Pile } from './ui/pile'
-import { DIGITS, Flow, stream } from './ui/flow'
+import { DIGITS, Flow } from './ui/flow'
 import { type Lever, hookCost, hookText, short, useLever } from './ui/parts'
 import './strike.css'
 
@@ -20,33 +20,20 @@ const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', ru
 /** The page that lists a source's parts one by one. */
 const kindOf = (s: Source): Kinds => (s.id.startsWith('plugin:') ? 'plugin' : s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds))
 
-/** The way itself moves too where the browser can do that. */
-const moving = (d: string) => ({ d: `path('${d}')` }) as React.CSSProperties
-
 interface Branch { id: Family; x: number; width: number; on: boolean; /** What runs in it. */ text: string }
+/** The light goes on below the sky, onto the signs the branches land on. */
+const GLOW = 60
 function Bolt({ w, clear, branches }: { w: number; clear: number; branches: Branch[] }) {
   const core = branches.find((b) => b.id === 'core') ?? { x: w * 0.8, width: 0, text: DIGITS }
   const bright = branches.filter((b) => b.id !== 'core')
   const ways = strike(core, bright, clear, HERO - 20)
-  const dark = body(ways.dark, core.width, 0.55)
-  // A little wider than its share, so no seam shows between two that lie side by side.
-  const strands = bright.map((b, i) => {
-    const width = b.width && b.width + 0.8
-    return { b, d: body(ways.bright[i]!, width), data: stream(ways.bright[i]!, width, b.text, 'lit') }
-  })
   return (
-    <div className="sky-box" style={{ width: w, height: HERO }}>
-      <svg className="sky" width={w} height={HERO} viewBox={`0 0 ${w} ${HERO}`} aria-hidden="true">
-        <defs>
-          <radialGradient id="flash" cx={core.x / w} cy="0.08" r="0.62"><stop stopColor="#3b6474" /><stop offset=".45" stopColor="#1d3d4a" stopOpacity=".75" /><stop offset="1" stopColor="#0d2028" stopOpacity="0" /></radialGradient>
-        </defs>
-        <rect width={w} height={HERO} fill="url(#flash)" />
-        <g className="bolt">
-          <path className="dark glass" d={dark} />
-          {['halo', 'shine', 'lit'].map((c) => <g key={c} className={c}>{strands.map(({ b, d, data }) => <path key={b.id} className={c === 'lit' && !data.wire ? 'glass' : undefined} d={d} style={moving(d)} />)}</g>)}
-        </g>
-      </svg>
-      <div className="bolt"><Flow w={w} h={HERO} streams={[stream(ways.dark, core.width, core.text, 'dark', 0.55), ...strands.map((s) => s.data)]} /></div>
+    <div className="bolt" style={{ width: w, height: HERO + GLOW }}>
+      <Flow w={w} h={HERO + GLOW} storm={{ x: core.x, clear, forks: ways.forks }} strands={[
+        { way: ways.dark, width: core.width, tip: 0.55, text: core.text, tone: 'dark' },
+        // A little wider than its share, so no gap shows between two that lie side by side.
+        ...bright.map((b, i) => ({ way: ways.bright[i]!, width: b.width && b.width + 0.8, text: b.text, tone: 'lit' as const })),
+      ]} />
     </div>
   )
 }

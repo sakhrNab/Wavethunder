@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { type Point, beside, letters, strike } from './bolt'
+import { type Point, along, beside, lane, lanes, strike } from './bolt'
 
 const dark = { x: 1020, width: 39 }
 const bright = [{ x: 52, width: 1.8 }, { x: 294, width: 9 }, { x: 537, width: 9 }, { x: 779, width: 15 }]
@@ -27,19 +27,28 @@ test('the bolt stays below the words', () => {
   for (const [i, from] of [[0, 70], [1, 312]] as const) for (let x = from; x <= 500; x += 6) expect(heightAt(ways[i]!, x) - bright[i]!.width / 2).toBeGreaterThan(240)
 })
 
-test('the data stays inside its branch, and a branch thinner than a letter has none', () => {
-  const ways = strike(dark, bright, 576, 324)
-  const from = ([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) => {
-    const s = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)))
-    return Math.hypot(x - ax - (bx - ax) * s, y - ay - (by - ay) * s)
+test('the rows of data lie side by side inside their branch, and a branch thinner than a letter has none', () => {
+  const straight: Point[] = [[0, 0], [0, 50], [0, 100]]
+  const { size, lanes: rows } = lanes(straight, 20)
+  expect(rows.map((r) => r.points[1]![0]).map(Math.abs).every((x) => x + size / 3 <= 10)).toBe(true)
+  expect(new Set(rows.map((r) => Math.round(r.points[1]![0]))).size).toBe(rows.length)
+  expect(lanes(straight, 1.8)).toEqual({ size: 0, lanes: [] })
+  expect(lanes(straight, 0).lanes).toEqual([])
+})
+
+test('walking a line gives the place and the way it goes', () => {
+  const l = lane([[0, 0], [10, 0], [10, 10]])
+  expect(along(l, 5)).toEqual({ x: 5, y: 0, angle: 0 })
+  expect(along(l, 15)).toEqual({ x: 10, y: 5, angle: Math.PI / 2 })
+  expect(along(l, 20)).toMatchObject({ x: 10, y: 10 })
+})
+
+test('hairs of light shoot off at the turns and never at the words', () => {
+  for (const clear of [420, 576]) {
+    const { forks } = strike(dark, bright, clear, 324)
+    expect(forks.length).toBeGreaterThan(1)
+    for (const [x, y] of forks.flat()) expect(x > clear + 20 || y > 240).toBe(true)
   }
-  for (const [way, width] of [[ways.dark, 39], [ways.bright[1]!, 9.5], [ways.bright[3]!, 15], [ways.bright[0]!, 40]] as const) {
-    const { rows, size } = letters(way, width)
-    expect(rows.length).toBe(Math.max(1, Math.floor((width - 3) / 9)))
-    // At a corner the edge is farther from the middle than half the width, by at most the sharpest corner drawn.
-    for (const { x, y } of rows.flat()) expect(Math.min(...way.slice(1).map((p, i) => from([x, y], way[i]!, p)))).toBeLessThan((width / 2 - size / 4) / 0.6)
-  }
-  expect(letters(ways.bright[0]!, 1.8)).toEqual({ size: 0, rows: [] })
 })
 
 test('a way beside a straight way keeps its distance', () => {
