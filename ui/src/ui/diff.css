@@ -19,7 +19,7 @@
 .wt-diff-side .wt-button { height: 28px; padding: 0 10px; font-size: 13px; }
 .wt-diff-side small { font-size: 13px; color: var(--soft); } .wt-diff-side small.yours { color: var(--accent); }
 .wt-diff-size { flex: none; min-width: 36px; text-align: right; font-weight: 640; font-variant-numeric: tabular-nums; }
-.kind-mark { display: inline-block; width: 15px; margin-right: 9px; vertical-align: -2px; color: color-mix(in srgb, var(--c) 72%, #fff); }
+.kind-mark { display: inline-block; width: 15px; margin-right: 9px; vertical-align: -2px; color: var(--i, var(--c)); }
 .wt-diff mark { color: inherit; border-radius: 3px; }
 .gone mark { background: var(--gone-mark); } .new mark { background: var(--new-mark); }
 .wt-diff > .wt-button { display: flex; margin: 4px 0; color: var(--soft); }

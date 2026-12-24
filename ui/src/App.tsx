@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { type Load, type Running, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup } from './api'
+import { type Load, type Running, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup, useTimeline } from './api'
 import { Grid } from './Grid'
 import { KINDS, type Tab, countOf, kindOf } from './kinds'
-import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, groundOf } from './model'
+import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
 import { SetupPage } from './Setup'
 import { Sheet } from './Sheet'
 import { Startup } from './Startup'
@@ -97,7 +97,10 @@ const remembered = (name: string) => sessionStorage.getItem(`wt-${name}`) ?? ''
 const remember = (name: string, value: string) => sessionStorage.setItem(`wt-${name}`, value)
 
 function Frame({ report, again, scanning, failed }: { report: Report; again: () => void; scanning: boolean; failed: string }) {
-  const projects = useMemo(() => visible(report), [report])
+  const [version, setVersion] = useState(0)
+  const past = useTimeline(version).data
+  const count = useMemo(() => countLoaded(report.projects, past), [report, past])
+  const projects = useMemo(() => withLoaded(visible(report), count), [report, count])
   const names = useMemo(() => labels(projects), [projects])
   const [id, setId] = useState(() => remembered('project'))
   const [page, setPage] = useState<Page>(() => PAGES.find((p) => p === (pageFromUrl || remembered('page'))) ?? 'strike')
@@ -109,7 +112,6 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const [future, setFuture] = useState<Drafts[]>([])
   const [target, setTarget] = useState<Target | null>(null)
   const [closeSheet] = useState(() => () => setTarget(null))
-  const [version, setVersion] = useState(0)
   /** After Apply the saved choices are read again, once the new report is there. */
   const [seen, setSeen] = useState(report)
   /** The choices as they were at that moment, so one made since then is not lost. */
@@ -167,7 +169,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
     return { ...report1(r, 'applied'), setups }
   })
   const { versions, set, here } = report
-  const ground = useMemo(() => groundOf(projects, set), [projects, set])
+  const ground = useMemo(() => groundOf(projects, set, count), [projects, set, count])
   const takeBack = (v: number, again = false) => settle(async () => report1(await undoOnly(v), again ? 'put back, as a new version' : 'taken back, as a new version'))
   /** A step over several versions writes at once, so it is shown first. */
   const [ask, setAsk] = useState<number | null>(null)
@@ -198,7 +200,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
     if (future[0]) { setFuture(future.slice(1)); save(future[0], [...history, future[0]]) } else if (next) settle(async () => said(await redoVersion(here), `Version ${next.number} is back`))
   }
   const setIn = (ids: string[]) => ids.filter((x) => (set[x]?.length ?? 0) > 0)
-  const count = (ids: string[]) => ids.reduce((n, x) => n + (set[x]?.length ?? 0), 0)
+  const settings = (ids: string[]) => ids.reduce((n, x) => n + (set[x]?.length ?? 0), 0)
 
   if (!project) {
     return <main className="message failed"><Icon name="bolt" size={600} /><h1>No projects yet</h1><p>Open a folder with Claude Code once, then scan again.</p><Button variant="primary" icon="refresh" onClick={again}>Scan again</Button></main>
@@ -207,6 +209,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const every = setIn(projects.map((p) => p.id))
   /** Every page says the same of a project: what its next start will load, as it is set now. */
   const nextStart = (p: Project) => k(totals(p, {}).after)
+  const after = k(totals(project, drafts).after)
   const waiting = Object.values(drafts).some((d) => Object.keys(d).length > 0)
   /** The open item. Setup keeps it beside its list, other pages lay it over their right edge. */
   const beside = wide && page === 'grid'
@@ -216,7 +219,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const place = (at: Page, icon: IconName, label: string, extra?: { size?: number | undefined; tab?: Tab; family?: string; live?: number }) => (
     <li key={label}>
       <button type="button" className={`place ${extra?.family ?? ''}`} aria-current={page === at && (!extra?.tab || extra.tab === kind) ? 'page' : undefined} onClick={() => (extra?.tab ? openKind(extra.tab) : open(at))}>
-        <Icon name={icon} size={18} />{label}<span>{extra?.live ? <span className="live"><i className="beat busy" />{extra.live} open</span> : null}{extra?.size}</span>
+        <Icon name={icon} size={18} />{label}<span>{extra?.live ? <span className="live"><i className="beat busy" />{extra.live}<em> open</em></span> : null}{extra?.size}</span>
       </button>
     </li>
   )
@@ -225,7 +228,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
     <GroundProvider value={ground}>
       <nav className="side" aria-label="Places">
         <p className="brand"><Icon name="bolt" size={20} />Wavethunder</p>
-        <Picker label="Project" value={project.id} under={`${nextStart(project)} at the next start`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
+        <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
         <div className="side-places scroll">
           <ul aria-label="This project">
             {place('strike', 'bolt', 'Overview')}
@@ -245,9 +248,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
             <Peek icon="redo" label="Redo" disabled={(!future[0] && (!next || waiting)) || busy} onClick={redo}
               what={() => (future[0] ? <><p className="wt-menu-title">Redo your choice</p><Diff label="What Redo changes" rows={stepRows(drafts, future[0], ground, names)} most={10} /></> : next && <><p className="wt-menu-title">Redo version {next.number}</p><VersionDiff v={next} /></>)} />
             <Menu label="Reset" title="Back to defaults" items={[
-              { label: `Reset ${names.get(project.id)} to global`, note: count([project.id]) ? `Clears ${plural(count([project.id]), 'setting')} made for this project. Waits for Apply.` : 'It does already.', disabled: !setIn([project.id]).length, onPick: () => setDrafts(reset(drafts, set, [project.id])) },
-              { label: 'Reset every project to global', note: every.length ? `Clears ${plural(count(every), 'setting')} in ${plural(every.length, 'project')}. Waits for Apply.` : 'They all do already.', disabled: !every.length, onPick: () => setDrafts(reset(drafts, set, every)) },
-              { label: "Reset global to Claude Code's defaults", note: count([GLOBAL]) ? `Clears ${plural(count([GLOBAL]), 'setting')} for skills, memory and hooks. Your plugins stay. Waits for Apply.` : 'Nothing is set for skills, memory or hooks. Plugins are never reset.', disabled: !setIn([GLOBAL]).length, onPick: () => setDrafts(reset(drafts, set, [GLOBAL])) },
+              { label: `Reset ${names.get(project.id)} to global`, note: settings([project.id]) ? `Clears ${plural(settings([project.id]), 'setting')} made for this project. Waits for Apply.` : 'It does already.', disabled: !setIn([project.id]).length, onPick: () => setDrafts(reset(drafts, set, [project.id])) },
+              { label: 'Reset every project to global', note: every.length ? `Clears ${plural(settings(every), 'setting')} in ${plural(every.length, 'project')}. Waits for Apply.` : 'They all do already.', disabled: !every.length, onPick: () => setDrafts(reset(drafts, set, every)) },
+              { label: "Reset global to Claude Code's defaults", note: settings([GLOBAL]) ? `Clears ${plural(settings([GLOBAL]), 'setting')} for skills, memory and hooks. Your plugins stay. Waits for Apply.` : 'Nothing is set for skills, memory or hooks. Plugins are never reset.', disabled: !setIn([GLOBAL]).length, onPick: () => setDrafts(reset(drafts, set, [GLOBAL])) },
               { label: 'Go back to before Wavethunder', note: 'Undoes every version. You see first what that changes, and you can go forward again.', disabled: !last || busy, onPick: () => setAsk(0) },
             ]} />
             <Editions features={report.features} />

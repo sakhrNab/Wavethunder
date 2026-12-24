@@ -90,7 +90,7 @@ pub fn control_of(i: &Item, home: &Path, config: &Value, mcp_json: &[String], ow
         Kind::Hook => Ok(Ref::new(Control::Hooks, "all")),
         Kind::Connector => {
             let k = server_key(&i.key);
-            connectors(config).into_iter().find(|n| server_key(n) == k).map(|n| Ref::new(Control::Server, n)).ok_or(NO_NAME)
+            connectors(config).into_iter().find(|n| server_key(n).eq_ignore_ascii_case(&k)).map(|n| Ref::new(Control::Server, n)).ok_or(NO_NAME)
         }
         Kind::Mcp => {
             let k = server_key(&i.key);
@@ -120,8 +120,11 @@ pub fn plugins(l: &Layers) -> Vec<String> {
     [&l.local, &l.shared, &l.user].iter().flat_map(|v| keys(&v["enabledPlugins"])).collect()
 }
 
+/// Claude Code keeps every name a connector ever had, the newest last. One that was only written anew, with other
+/// capitals, is still one connector, and only its newest name can be switched.
 fn connectors(config: &Value) -> Vec<String> {
-    config["claudeAiMcpEverConnected"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|n| n.starts_with("claude.ai ")).map(str::to_string).collect()
+    let all: Vec<&str> = config["claudeAiMcpEverConnected"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|n| n.starts_with("claude.ai ")).collect();
+    all.iter().enumerate().filter(|(i, n)| !all[i + 1..].iter().any(|later| later.eq_ignore_ascii_case(n))).map(|(_, n)| (*n).to_string()).collect()
 }
 
 pub fn mcp_json(cwd: &Path) -> Vec<String> {
@@ -619,6 +622,13 @@ fn sessions(home: &Path, p: &Project, store: &mut Store, since: Option<i64>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_connector_written_with_other_capitals_is_one_with_its_newest_name() {
+        let config = json!({"claudeAiMcpEverConnected": ["claude.ai Mailbox MCP", "claude.ai Notes", "claude.ai MailBox MCP", "other"]});
+        assert_eq!(connectors(&config), ["claude.ai Notes", "claude.ai MailBox MCP"]);
+    }
 
     #[test]
     fn only_real_scripts_can_be_opened_from_a_hook() {

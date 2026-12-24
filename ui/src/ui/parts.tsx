@@ -42,6 +42,4 @@ export const hookText = (p: Project) => {
 
 /** A file is known by its name and the folder it is in, not by the way there. */
 export const short = (s: Source) => (s.family === 'rules' ? s.name.split('/').slice(-2).join('/').replace(/^\.claude\//, '') : s.name).replace(/^.*$/, plainFile)
-/** Fewer sessions than this is too little evidence to push a switch. */
-export const ENOUGH = 10
-export const unusedTool = (s: Source) => s.family === 'tools' && s.used === 0 && !noSwitch(s)
+

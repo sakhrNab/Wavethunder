@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, fromBox, hookLevels, idle, inProject, isOn, k, labels, layersOf, lineEnd, lines, live, noSwitch, pick, refName, reset, sourcesOf, stateOf, toBox, totals, useText } from './model'
+import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, fromBox, hookLevels, idle, inProject, isOn, k, labels, layersOf, lineEnd, lines, live, noSwitch, pick, refName, reset, sourcesOf, stateOf, toBox, totals } from './model'
 
 const sw = (o: Partial<Switch> = {}): Switch => ({ control: 'skill', key: 'x', own: 'inherit', inherited: 'on', shared: false, choices: ['inherit', 'on', 'name', 'manual', 'off'], ...o })
 const item = (o: Partial<Item>): Item => {
@@ -67,7 +67,6 @@ test('skills are one source, and unknown use is never reported as zero', () => {
   const by = (id: string) => sourcesOf(p).find((x) => x.id === id)!
   expect(by('skills:global')).toMatchObject({ tokens: 200, used: 2 })
   expect(by('skills:builtin').tokens).toBe(100)
-  expect(useText(by('m'), p)).toBe('Use cannot be measured')
   expect(idle(p)).toEqual([])
 })
 

@@ -2,9 +2,9 @@
  *  light, the more tokens; pressing it switches that thing in that project. */
 import { Fragment, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { FAMILY_LABEL, type Drafts, type Family, type Kinds, type Project, SCOPE_LABEL, type Source, type Switch as Sw, flip, flipOne, inProject, isOn, k, live as liveTokens, loads, noSwitch, plural, refId, startupSources, stateOf, sum, targetOf, totals } from './model'
+import { ENOUGH, FAMILY_LABEL, type Drafts, type Family, type Kinds, type Project, SCOPE_LABEL, type Source, type Switch as Sw, flip, flipOne, inProject, isOn, k, live as liveTokens, loads, noSwitch, plural, refId, startupSources, stateOf, sum, targetOf, unusedTool, totals } from './model'
 import { Button, Icon, type IconName, Locked, Name, Segmented, Switch } from './ui/controls'
-import { short, unusedTool, useLever } from './ui/parts'
+import { short, useLever } from './ui/parts'
 import './grid.css'
 
 const FAMILIES: Family[] = ['tools', 'skills', 'rules', 'hooks', 'core']
@@ -76,7 +76,7 @@ export function Grid(props: ScreenProps & { visit: (id: string) => void }) {
           <Segmented label="Order of projects" value={order} options={[{ value: 'new', label: 'Newest first' }, { value: 'large', label: 'Largest first' }]} onChange={setOrder} />
           <p className="board-key">
             <span className="ramp"><small>Few tokens</small>{[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i} className={`h${i}`} />)}<small>Many</small></span>
-            <span><i className="lamp dark" />Off</span><span><i className="lamp h2 idle" />No use found</span><span><Icon name="lock" size={14} />No switch</span><span>Empty: not loaded there</span>
+            <span><i className="lamp dark" />Off</span><span><i className="lamp h2 idle" />No use in {ENOUGH} sessions or more</span><span><Icon name="lock" size={14} />No switch</span><span>Empty: not loaded there</span>
           </p>
         </div>
       </header>

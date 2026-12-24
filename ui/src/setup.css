@@ -27,7 +27,6 @@ button.thing-name { cursor: pointer; }
 /* Red went, green is new, in the row itself. */
 .thing.turn-new, .thing.turn-new:not(.heads, .master):hover { background: var(--new-ground); }
 .thing.turn-gone, .thing.turn-gone:not(.heads, .master):hover { background: var(--gone-ground); }
-.thing.picked.turn-new, .thing.picked.turn-gone { box-shadow: inset 4px 0 0 var(--text); }
 .thing.off.turn-gone .thing-name > b, .thing.off.turn-gone .thing-size s { color: var(--text); }
 .turn-sign { display: inline-block; width: 14px; margin-left: -18px; margin-right: 4px; font-style: normal; font-weight: 760; text-align: center; }
 .turn-new .turn-sign { color: var(--new); } .turn-gone .turn-sign { color: var(--gone); }
@@ -38,6 +37,10 @@ button.thing-name { cursor: pointer; }
 .thing-waits { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
 .thing:not(.heads, .master):hover { background: var(--raised); }
 .thing.picked, .thing.picked:hover { background: var(--selected); }
+/* The open row keeps its red or green. Only the bar at its side, and a little light, say that it is open. */
+.thing.picked.turn-new, .thing.picked.turn-new:hover { background: color-mix(in srgb, var(--new-ground), #fff 7%); }
+.thing.picked.turn-gone, .thing.picked.turn-gone:hover { background: color-mix(in srgb, var(--gone-ground), #fff 7%); }
+.thing.picked.turn-new, .thing.picked.turn-gone { box-shadow: inset 4px 0 0 var(--text); }
 .thing.off .thing-name b, .thing-size s { color: var(--muted); }
 /* As long as its share of the largest. It grows towards its number. */
 .weight { display: flex; justify-content: flex-end; }
@@ -52,7 +55,7 @@ button.thing-name { cursor: pointer; }
 .thing.master { min-height: 72px; background: var(--raised); border-bottom: 1px solid var(--line-strong); }
 .thing.master .thing-name { grid-column: 1 / 4; padding-right: 24px; }
 .group.dense .thing, .group.dense .thing-name { min-height: 38px; }
-.group.dense .thing { grid-template-columns: 1fr; } .group.dense .thing > :not(.thing-name) { display: none; }
+.group.dense .thing { grid-template-columns: 1fr; } .group.dense .thing > :not(.thing-lead) { display: none; }
 .group.dense b { font-weight: 560; }
 .nothing { display: flex; align-items: center; gap: 16px; padding: 28px 32px; color: var(--soft); }
 
@@ -83,4 +86,11 @@ button.session-row { cursor: pointer; } button.session-row:hover { background: v
 .session-table li.picked .session-row { background: var(--selected); }
 .session-more { display: grid; gap: 10px; padding: 14px 32px 20px; }
 .soft { font-size: 14px; color: var(--soft); }
+/* A narrow list gives its room to the names first. The bar stays short and Undo goes under the name. */
+.kind-list { container: list / inline-size; }
+@container list (max-width: 620px) {
+  .thing, .things.single .thing { grid-template-columns: minmax(180px, 1fr) minmax(36px, 80px) 72px 50px; }
+  .things:not(.single) .thing { grid-template-columns: minmax(160px, 1fr) minmax(30px, 60px) 68px 60px 50px; }
+  .thing-lead { flex-wrap: wrap; gap: 0 10px; } .thing-lead > .thing-name { flex: 1 1 160px; } .thing-lead > .wt-button { margin-bottom: 10px; }
+}
 @media (max-width: 1279px) { .kind-list > header { padding-left: 22px; } .kind.few .kind-list { flex: 1; } .thing, .group > h2, .session-row, .session-more { padding-inline: 22px 18px; } }

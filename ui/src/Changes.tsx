@@ -91,9 +91,9 @@ export function TurnAll({ came, gone, ...props }: { came: readonly Seen[]; gone:
   return null
 }
 
-interface ThingProps extends TurnProps { gone: readonly number[]; came: readonly number[]; things: readonly Seen[]; label: string; most: number; open: (t: Seen) => void; /** It loaded again in the newest session. */ later: (thing: number) => boolean; tag?: (thing: number, came: boolean) => string }
+interface ThingProps extends TurnProps { gone: readonly number[]; came: readonly number[]; things: readonly Seen[]; label: string; most: number; open: (t: Seen) => void; /** It loaded again in the newest session. */ later: (thing: number) => boolean; tag?: (thing: number, came: boolean) => string; /** The first session known: nothing changed, this is what was there. */ still?: boolean }
 /** Things that came and went, the largest first. What only did not load is folded away. */
-export function ThingDiff({ gone, came, things, label, most, open, later, tag, ...props }: ThingProps) {
+export function ThingDiff({ gone, came, things, label, most, open, later, tag, still, ...props }: ThingProps) {
   const { info } = props
   const size = (i: number) => info.sizes.get(things[i]!.item) ?? 0
   const row = (kind: DiffRow['kind']) => (i: number): DiffRow => {
@@ -103,13 +103,17 @@ export function ThingDiff({ gone, came, things, label, most, open, later, tag, .
     const note = [NOUN[t.kind], tag?.(i, on), kind === 'same' ? '' : why].filter(Boolean).join(', ')
     return { kind, size: size(i) > 0 && k(size(i)), text: <><Mark kind={t.kind as Entry['kind']} /><button type="button" onClick={() => open(t)}>{info.label(t)}</button><small>{note}</small></>, side: act }
   }
+  const stood = (i: number): DiffRow => ({ ...row('same')(i), side: <NowSwitch t={things[i]!} id={props.ids[0]!} {...props} /> })
   const heavy = (list: readonly number[]) => [...list].sort((a, b) => size(b) - size(a))
+  if (still) return <Diff most={most} label={label} rows={heavy(came).map(stood)} />
   const { gone: really, quiet } = parted(gone, things, later, props)
   return <Diff both most={most} label={label} rows={[...heavy(really).map(row('gone')), ...heavy(came).map(row('new'))]} calm={{ label: `${quiet.length} did not load, still switched on`, rows: heavy(quiet).map(row('same')) }} />
 }
 
 const NEWS = 7 * 86_400
-export interface News { day: number; came: boolean; t: Seen }
+export const loadedBefore = (lane: Lane, thing: number, day: number) => lane.sessions.some(([at, , on]) => at < day && on.includes(thing))
+/** `again`: it had loaded here before, so it is back and not new. */
+export interface News { day: number; came: boolean; again: boolean; t: Seen }
 /** What came or went on the last day something changed here, for the lists of things. Older than a week is no news. */
 export function useNews(project: Project, projects: readonly Project[], version: number): (e: Entry) => News | undefined {
   const { data } = useTimeline(version)
@@ -118,13 +122,13 @@ export function useNews(project: Project, projects: readonly Project[], version:
     const stop = lane && stopsOf(lane, new Set()).find((s) => s.came.length + s.gone.length > 0)
     if (!data || !stop || stop.first || stop.day < Date.now() / 1000 - NEWS) return () => undefined
     const info = known(projects)
-    const list = [...stop.came.map((i) => ({ t: data.things[i]!, came: true })), ...stop.gone.map((i) => ({ t: data.things[i]!, came: false }))].map((x) => { const s = info.switches.get(x.t.item); return { ...x, day: stop.day, ref: s ? refId(s) : '' } })
+    const list = [...stop.came.map((i) => ({ t: data.things[i]!, came: true, again: loadedBefore(lane, i, stop.day) })), ...stop.gone.map((i) => ({ t: data.things[i]!, came: false, again: false }))].map((x) => { const s = info.switches.get(x.t.item); return { ...x, day: stop.day, ref: s ? refId(s) : '' } })
     return (e: Entry) => list.find((x) => x.t.kind === e.kind && (x.t.name === e.name || (e.switch && e.kind !== 'hook' && e.kind !== 'memory' && x.ref === refId(e.switch))))
   }, [data, project, projects])
 }
 
 /** What a line about a setting has to know: what is set where, and what a thing weighs. */
-const GroundOf = createContext<Ground>({ set: {}, size: () => 0 })
+const GroundOf = createContext<Ground>({ set: {}, size: () => 0, loaded: () => 0 })
 export const GroundProvider = GroundOf.Provider
 export const useGround = () => useContext(GroundOf)
 
@@ -215,7 +219,7 @@ export function SeenHere({ e, project, projects, here, version }: { e: Entry; pr
     let was: boolean | null = null
     for (const d of daysOf(lane)) {
       const on = mine.some((t) => d.on.has(t))
-      if (on !== was && (was !== null || on)) out.push({ kind: on ? 'new' : 'gone', text: on ? (was === null ? 'Loaded in the first session known' : 'Came on') : 'Not loaded any more', side: d.day === dayOf(Date.now() / 1000) ? 'Today' : date(d.day) })
+      if (on !== was && (was !== null || on)) out.push({ kind: was === null ? 'same' : on ? 'new' : 'gone', text: on ? (was === null ? 'Loaded in the first session known' : 'Came on') : 'Not loaded any more', side: d.day === dayOf(Date.now() / 1000) ? 'Today' : date(d.day) })
       was = on
     }
     return out.reverse()

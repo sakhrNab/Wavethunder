@@ -13,12 +13,14 @@
   /* The kinds. Checked to stay apart for colour blind eyes on this ground, and none is the green of what came
      or the red of what went. Marks only, never text. */
   --c-tools: #2784d5; --c-skills: #23b2a5; --c-rules: #c348a7; --c-hooks: #7139cb; --c-core: #7d939b;
+  /* The same kinds as small signs, light enough to be seen on every ground, also on the selected row. */
+  --i-tools: #4d9fe6; --i-rules: #d870c0; --i-hooks: #a585f2;
   --good: #7fd6b0;
   --r-control: 10px;
   --lift: 0 0 0 1px var(--line-strong), 0 24px 60px rgb(0 0 0 / .5);
   --font: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
 }
-.tools { --c: var(--c-tools); } .skills { --c: var(--c-skills); } .rules { --c: var(--c-rules); } .hooks { --c: var(--c-hooks); } .core { --c: var(--c-core); }
+.tools { --c: var(--c-tools); --i: var(--i-tools); } .skills { --c: var(--c-skills); --i: var(--c-skills); } .rules { --c: var(--c-rules); --i: var(--i-rules); } .hooks { --c: var(--c-hooks); --i: var(--i-hooks); } .core { --c: var(--c-core); }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -38,8 +40,8 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .side-places { flex: 1; margin: 0 -14px; padding: 2px 14px; }
 .side-places h2 { padding: 16px 12px 6px; font-size: 13px; font-weight: 600; font-stretch: 100%; color: var(--soft); }
 .place { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; font: inherit; font-weight: 560; color: var(--soft); text-align: left; background: none; border: 0; border-radius: 9px; cursor: pointer; }
-.place .wt-icon { color: var(--c, var(--soft)); }
-.place span { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
+.place .wt-icon { color: var(--i, var(--soft)); }
+.place span { white-space: nowrap; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
 .place:hover { background: var(--raised); color: var(--text); }
 .place[aria-current=page] { background: var(--selected); color: var(--text); font-weight: 660; }
 .place[aria-current=page] span { color: var(--soft); }

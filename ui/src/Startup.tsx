@@ -4,11 +4,12 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import type { ScreenProps } from './App'
 import { Against } from './Against'
 import { body, strike, thick } from './bolt'
+import { useGround } from './Changes'
 import { Cut, unusedIn } from './Cut'
-import { FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, type Source, k, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf } from './model'
+import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
 import { Button, Icon, type IconName, Name, Switch } from './ui/controls'
 import { Pile } from './ui/pile'
-import { ENOUGH, type Lever, hookCost, hookText, short, unusedTool, useLever } from './ui/parts'
+import { type Lever, hookCost, hookText, short, useLever } from './ui/parts'
 import './strike.css'
 
 const HERO = 356
@@ -51,7 +52,7 @@ function Row({ s, lever, open, deeper }: { s: Source; lever: Lever } & Pick<Scre
     <li className={`load${on ? '' : ' off'}${on === lever.was(s) ? '' : on ? ' came' : ' went'}`}>
       <button type="button" className="load-name" onClick={() => (one ? open(targetOf(one)) : deeper(kindOf(s)))}>
         <span><Name>{short(s)}</Name></span>
-        {unusedTool(s) && <small className={on ? 'idle' : ''}>No use found</small>}
+        {s.family === 'tools' && s.used === 0 && !noSwitch(s) && <small className={on && unusedTool(s) ? 'idle' : ''}>{unusedTool(s) ? `No use in ${loadedIn(s)} sessions` : 'Too early to say'}</small>}
       </button>
       <span className="load-size">{k(on ? lever.live(s) : s.tokens)}</span>
       {noSwitch(s) || s.family === 'hooks' ? <span className="load-lock" title={noSwitch(s) ? 'The Claude app adds this one' : 'All hooks switch together'}>{noSwitch(s) && <Icon name="lock" size={14} />}</span>
@@ -131,7 +132,9 @@ export function Startup(props: ScreenProps) {
   const lever = useLever(props)
   const [cutting, setCutting] = useState(false)
   const latest = props.setup.data?.sessions.filter((s) => s.start_tokens !== null).reduce<Session | undefined>((a, s) => (!a || (s.started_at ?? s.file_modified) > (a.started_at ?? a.file_modified) ? s : a), undefined)
-  const unused = useMemo(() => (props.setup.data ? unusedIn(props.setup.data) : []), [props.setup.data])
+  const ground = useGround()
+  const [unused, early] = useMemo(() => [true, false].map((sure) => (props.setup.data ? unusedIn(props.setup.data, (e) => ground.loaded(project.id, e), sure) : [])) as [Entry[], Entry[]], [props.setup.data, ground, project.id])
+  const listed = unused.length > 0 ? unused : early
   const root = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<{ w: number; clear: number; at: number[] }>({ w: 0, clear: 0, at: [] })
   const families = useMemo(() => {
@@ -159,7 +162,7 @@ export function Startup(props: ScreenProps) {
   const later = hookCost(project).peak
   const off = lever.flipped(list, false)
   let say: ReactNode = <>{k(shown.after - fixed)} of it is yours to change. The other {k(fixed)} is Claude Code itself.{lever.today.saved > 0 && ` You saved ${k(lever.today.saved)} since the last session.`}</>
-  const evidence = unused.length === 0 ? '' : project.use_sessions >= ENOUGH ? ` ${plural(unused.length, 'thing')} in it had no use in ${plural(project.use_sessions, 'session')}.` : ` There ${project.use_sessions === 1 ? 'is' : 'are'} only ${plural(project.use_sessions, 'session')} to go on, so check the list before you switch things off.`
+  const evidence = unused.length > 0 ? ` ${plural(unused.length, 'thing')} in it had no use, though ${ENOUGH} sessions or more loaded ${unused.length === 1 ? 'it' : 'them'}.` : early.length > 0 ? ` ${plural(early.length, 'thing')} had no use yet, but loaded in fewer than ${ENOUGH} sessions, so it is too early to say.` : ''
   if (waits !== 0) say = <><b className="yours">{k(Math.abs(waits))} {waits < 0 ? 'less' : 'more'}</b> than now, {lever.next ? 'if you switch this' : 'once you apply'}.{shown.unknown > 0 && ` Plus ${plural(shown.unknown, 'thing')} not measured yet.`}</>
 
   return (
@@ -172,16 +175,16 @@ export function Startup(props: ScreenProps) {
           {list.length > 0 ? (
             <div className="strike-act">
               <span onPointerEnter={() => lever.preview(off)} onPointerLeave={() => lever.preview(null)}>
-                <Button variant={project.use_sessions >= ENOUGH && waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}, save {k(lever.unusedTokens)}</Button>
+                <Button variant={waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}, save {k(lever.unusedTokens)}</Button>
               </span>
               {unused.length > list.length && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See all ${unused.length} unused`}</Button>}
             </div>
-          ) : <div className="strike-act">{unused.length > 0 && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See ${plural(unused.length, 'thing')} with no use found`}</Button>}{!cutting && <small>{lever.tools ? 'Every connector you can still switch off was used here.' : 'No connector is switched on here that this app can switch off.'}</small>}</div>}
+          ) : <div className="strike-act">{listed.length > 0 && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See ${plural(listed.length, 'thing')} ${unused.length > 0 ? 'with no use found' : 'not used yet'}`}</Button>}{!cutting && listed.length === 0 && <small>{lever.tools ? 'Every connector you can still switch off was used here.' : 'No connector is switched on here that this app can switch off.'}</small>}</div>}
         </header>
         {cutting && props.setup.data && (
           <>
             <div className="cut-marks" style={{ '--n': families.length } as React.CSSProperties}>{families.map(({ family, sources }) => <span key={family} className={family}><span className={`mark${sources.some((s) => lever.live(s) > 0) ? '' : ' out'}`}><Icon name={ICON[family]} size={20} /></span><b>{k(sources.reduce((n, s) => n + lever.live(s), 0))}</b></span>)}</div>
-            <Cut {...props} list={unused} setup={props.setup.data} />
+            <Cut {...props} list={listed} sure={unused.length > 0} setup={props.setup.data} />
           </>
         )}
         {!cutting && <div className="landings" style={{ '--n': families.length } as React.CSSProperties}>

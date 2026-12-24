@@ -2,15 +2,15 @@
  *  the bolt above it at once, and nothing is written before Apply. */
 import type { ScreenProps } from './App'
 import { KINDS, entriesOf, iconOf, kindOf, stateIn } from './kinds'
-import { type Entry, type Kinds, type Setup, cost, flipOne, k, loads, plural, refId, titleOf } from './model'
+import { ENOUGH, type Entry, type Kinds, type Setup, cost, flipOne, k, loads, plural, refId, titleOf } from './model'
 import { Button, Icon, Name, Switch } from './ui/controls'
 
-/** Loaded at the start as it is set now, can be switched off here, and no use was found, ever. */
-export const unusedIn = (setup: Setup): Entry[] =>
-  KINDS.flatMap((x) => entriesOf(x, setup)).filter((e) => e.when === 'startup' && e.tokens > 0 && e.used === 0 && !e.last_used && e.switch && e.switch.choices.length > 0 && loads(stateIn(e, setup, {})))
+/** Loaded at the start as it is set now, can be switched off here, and no use was found, ever. `sure`: enough sessions loaded it. */
+export const unusedIn = (setup: Setup, loaded: (e: Entry) => number, sure: boolean): Entry[] =>
+  KINDS.flatMap((x) => entriesOf(x, setup)).filter((e) => e.when === 'startup' && e.tokens > 0 && e.used === 0 && !e.last_used && e.switch && e.switch.choices.length > 0 && loads(stateIn(e, setup, {})) && loaded(e) >= ENOUGH === sure)
     .sort((a, b) => b.tokens - a.tokens)
 
-export function Cut({ list, setup, project, drafts, setDrafts, open }: { list: Entry[]; setup: Setup } & Pick<ScreenProps, 'project' | 'drafts' | 'setDrafts' | 'open'>) {
+export function Cut({ list, sure, setup, project, drafts, setDrafts, open }: { list: Entry[]; sure: boolean; setup: Setup } & Pick<ScreenProps, 'project' | 'drafts' | 'setDrafts' | 'open'>) {
   const on = (e: Entry) => loads(stateIn(e, setup, drafts))
   const all = list.reduce((n, e) => n + e.tokens, 0)
   const cut = list.filter((e) => !on(e))
@@ -20,7 +20,7 @@ export function Cut({ list, setup, project, drafts, setDrafts, open }: { list: E
     <section className="cut">
       <header>
         <div>
-          <h2>{plural(list.length, 'thing')} with no use found, {k(all)} tokens</h2>
+          <h2>{plural(list.length, 'thing')} {sure ? 'with no use found' : 'not used yet'}, {k(all)} tokens</h2>
           <p className="lead">Looked for in {plural(project.use_sessions, 'session')} here. Instructions, memory and hooks are not listed, because their use cannot be measured.</p>
         </div>
         {kinds.map(({ kind, of }) => {

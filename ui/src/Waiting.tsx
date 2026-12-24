@@ -37,7 +37,7 @@ export function Waiting({ drafts, projects, names, about, running, shared, busy,
   const nameOf = (id: string) => (id === GLOBAL ? 'Global setup' : names.get(id) ?? 'A project that is gone')
 
   const there = notice?.setups ? touched(running, notice.setups).length : null
-  const stays = there === 0 ? '' : ` What ${there === null ? 'a session that is open' : there === 1 ? 'the open session there' : `the ${there} open sessions there`} already loaded stays until /clear or /compact. The page Sessions shows what changed for it.`
+  const stays = there === 0 ? '' : ` What ${there === null ? 'an open session' : there === 1 ? 'the open session there' : `the ${there} open sessions there`} already loaded stays until /clear or /compact. The page Sessions shows what changed for it.`
 
   if (count === 0) {
     if (open) setOpen(false)
@@ -83,7 +83,7 @@ export function Waiting({ drafts, projects, names, about, running, shared, busy,
       <Button variant={aside ? 'bare' : 'quiet'} expanded={open} onClick={() => setOpen(!open)}>Review</Button>
       {aside ? null : setups.length === 1
         ? <Button variant="primary" disabled={busy} onClick={() => apply([setups[0]![0]])}>{busy ? 'Applying' : 'Apply'}</Button>
-        : <Button variant="primary" disabled={busy} onClick={() => apply(setups.map(([id]) => id))}>{busy ? 'Applying' : `Apply all ${setups.length}`}</Button>}
+        : <Button variant="primary" disabled={busy} onClick={() => apply(setups.map(([id]) => id))}>{busy ? 'Applying' : `Apply ${plural(count, 'choice')}`}</Button>}
     </div>
   )
 }

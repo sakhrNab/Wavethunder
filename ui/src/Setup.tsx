@@ -1,9 +1,9 @@
 /** One kind of thing in one project: the list by weight, the picked one open beside it. */
 import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
-import { type News, useNews } from './Changes'
+import { type News, useGround, useNews } from './Changes'
 import { type Kind, ago, entriesOf, sizeOf, stateIn as stateOfEntry, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, STATE_LABEL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, stateOf, titleOf } from './model'
+import { type Drafts, type Entry, GLOBAL, STATE_LABEL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, stateOf, titleOf, ENOUGH, noUse } from './model'
 import { Sessions } from './Sessions'
 import { Button, Icon, Locked, Name, Search, Segmented, Switch, useWide } from './ui/controls'
 import { Swap } from './ui/diff'
@@ -14,10 +14,10 @@ import { Reading } from './ui/reading'
 import './setup.css'
 
 type Show = 'all' | 'off' | 'own' | 'idle' | 'waits'
-function useOf(e: Entry, sessions: number): string {
+function useOf(e: Entry, seen: number): string {
   if (e.last_used) return `Last used ${ago(e.last_used)}`
   if (e.used === null) return ''
-  return e.used > 0 ? `Used ${plural(e.used, 'time')} here` : `No use found in ${plural(sessions, 'session')}`
+  return e.used > 0 ? `Used ${plural(e.used, 'time')} here` : noUse(seen)
 }
 
 const ACCOUNT = 'From your claude.ai account'
@@ -56,8 +56,8 @@ const waiting = (s: Sw, setup: string, drafts: Drafts) => drafts[setup]?.[refId(
 const meOf = (e: Entry): Target => ({ kind: e.kind, ref: e.switch ? refId(e.switch) : null, name: e.name, note: e.note })
 const same = (a: Target, b: Target) => a.kind === b.kind && (a.ref ? a.ref === b.ref : a.name === b.name && (!a.note || a.note === b.note))
 
-interface Look { sessions: number; open: (t: Target) => void; picked: Target | null; /** The largest in the list, as long as a whole bar. */ top: number; missing: ReadonlySet<Entry>; /** Say how it differs from global, not how it is used. */ diff: boolean; news: (e: Entry) => News | undefined }
-function Row({ e, sessions, open, picked, top, missing, diff, news, ...shared }: { e: Entry } & Look & Shared) {
+interface Look { open: (t: Target) => void; picked: Target | null; /** The largest in the list, as long as a whole bar. */ top: number; missing: ReadonlySet<Entry>; /** Say how it differs from global, not how it is used. */ diff: boolean; news: (e: Entry) => News | undefined }
+function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entry } & Look & Shared) {
   const { setup, drafts, set } = shared
   const s = e.switch
   const state = s ? stateOf(s, setup, drafts) : 'on'
@@ -67,7 +67,11 @@ function Row({ e, sessions, open, picked, top, missing, diff, news, ...shared }:
   const each = e.when === 'startup' ? '' : e.when === 'message' ? 'each message' : 'each tool call'
   const own = s && ownState(s, setup, drafts) !== 'inherit'
   const differs = s && own && !s.shared && loads(s.inherited) !== on
-  const idle = on && s && e.used === 0 && !e.last_used
+  const ground = useGround()
+  const seenIn = ground.loaded(shared.setup, e)
+  const idle = on && s && e.used === 0 && !e.last_used && seenIn >= ENOUGH
+  // Off and not in the last session: what it weighed where it did load.
+  const weight = e.tokens || (s && !on && e.when === 'startup' ? ground.size(refId(s)) : 0)
   // Red or green: a choice that waits, else what the newest sessions showed, as long as things still stand that way.
   const [waitsHere, waitsAbove] = [!!s && drafts[setup]?.[refId(s)] !== undefined, !!s && drafts[GLOBAL]?.[refId(s)] !== undefined]
   const turned = s && (waitsHere || waitsAbove) && loads(stateOf(s, setup, {})) !== on
@@ -76,8 +80,8 @@ function Row({ e, sessions, open, picked, top, missing, diff, news, ...shared }:
   const turn = turned || fresh ? (on ? 'new' : 'gone') : ''
   const back = waitsHere ? () => set(forgetOne(drafts, setup, refId(s!))) : waitsAbove ? () => set(forgetOne(drafts, GLOBAL, refId(s!))) : fresh && s ? () => set(flipOne(drafts, setup, s, !on)) : null
   const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, waits for Apply</small>
-    : fresh ? <small className="told"><b>{on ? 'New' : 'Went off'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{idle && <span className="idle">, no use found</span>}</small> : null
-  const text = [useOf(e, sessions), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
+    : fresh ? <small className="told"><b>{!on ? 'Went off' : fresh.again ? 'Back' : 'New'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{on && s && e.used === 0 && !e.last_used && <span className={idle ? 'idle' : ''}>, {noUse(seenIn).toLowerCase()}</span>}</small> : null
+  const text = [useOf(e, seenIn), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
   const me = meOf(e)
   const here = picked !== null && same(picked, me)
   const together = e.kind === 'hook' || e.kind === 'memory'
@@ -90,8 +94,8 @@ function Row({ e, sessions, open, picked, top, missing, diff, news, ...shared }:
       </button>
       {back && <Button icon="undo" label={`Undo the change to ${name}`} onClick={back}>Undo</Button>}
       </div>
-      <span className="weight" aria-hidden="true">{e.when === 'startup' && e.tokens > 0 && <i style={{ width: `${Math.max(1.5, ((on ? n : e.tokens) / top) * 100)}%` }} />}</span>
-      <span className="thing-size">{on ? (n > 0 ? k(n) : e.kind === 'hook' ? <small>Not in the log</small> : e.kind === 'memory' ? '' : k(n)) : e.tokens ? <s>{k(e.tokens)}</s> : ''}{n > 0 && each && <small>{each}</small>}</span>
+      <span className="weight" aria-hidden="true">{e.when === 'startup' && weight > 0 && <i style={{ width: `${Math.min(100, Math.max(1.5, ((on ? n : weight) / top) * 100))}%` }} />}</span>
+      <span className="thing-size">{on ? (n > 0 ? k(n) : e.kind === 'hook' ? <small>Not in the log</small> : e.kind === 'memory' ? '' : k(n)) : weight ? <s>{k(weight)}</s> : ''}{n > 0 && each && <small>{each}</small>}</span>
       {s ? <Wire s={s} name={name} belongs={e.scope === 'project'} {...shared} /> : !together && <span className="thing-why"><Locked bare label="No switch" /></span>}
     </li>
   )
@@ -124,6 +128,7 @@ function groupsOf(kind: Kind, list: Entry[], here: string): Group[] {
 const byWeight = (a: Entry, b: Entry) => Number(b.when === 'startup') - Number(a.when === 'startup') || b.tokens - a.tokens || a.name.localeCompare(b.name)
 function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version }: Props) {
   const news = useNews(project, projects, version)
+  const ground = useGround()
   const { data } = setup
   const [show, setShow] = useState<Show>('all')
   const [query, setQuery] = useState('')
@@ -136,7 +141,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const state = (e: Entry) => stateOfEntry(e, data as Setup, drafts)
   const on = here.filter((e) => loads(state(e)))
   const [size, today] = [sizeOf(here, data, drafts), sizeOf(here, data, {})]
-  const isIdle = (e: Entry) => e.used === 0 && !e.last_used && !!e.switch && loads(state(e))
+  const isIdle = (e: Entry) => e.used === 0 && !e.last_used && !!e.switch && loads(state(e)) && ground.loaded(id, e) >= ENOUGH
   const isOwn = (e: Entry) => !!e.switch && ownState(e.switch, id, drafts) !== 'inherit'
   const isWaiting = (e: Entry) => !!e.switch && waiting(e.switch, id, drafts)
   /** A choice for it waits, or it came or went lately and still stands that way. */
@@ -165,7 +170,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   /** On and in the files, but the last session measured did not list it, so the Overview does not count it. */
   const inLog = new Set(project.items.flatMap((i) => [`${i.kind}:${i.name}`, ...(i.switch ? [refId(i.switch)] : [])]))
   const missing = new Set(together || kind.id === 'instructions' ? [] : on.filter((e) => e.when === 'startup' && e.tokens > 0 && !inLog.has(`${e.kind}:${e.name}`) && !(e.switch && inLog.has(refId(e.switch)))))
-  const row = { ...shared, open, picked, sessions: project.use_sessions, top: Math.max(1, ...here.filter((e) => e.when === 'startup').map((e) => e.tokens)), missing, diff: show === 'own', news }
+  const row = { ...shared, open, picked, top: Math.max(1, ...here.filter((e) => e.when === 'startup').map((e) => e.tokens)), missing, diff: show === 'own', news }
   const loaded = on.filter((e) => e.when === 'startup' && e.tokens > 0).length
   const peak = kind.id === 'hook' ? hookCost(project).peak : 0
 

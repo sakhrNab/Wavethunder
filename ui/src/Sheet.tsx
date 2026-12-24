@@ -5,7 +5,7 @@ import type { ScreenProps } from './App'
 import { SeenHere, VersionDiff, draftRows, useGround, waitsFor } from './Changes'
 import { readText } from './api'
 import { ago, iconOf, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
+import { type Drafts, ENOUGH, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, stateOf, titleOf, toBox } from './model'
 import { Button, Icon, Name, Search, Segmented, Switch } from './ui/controls'
 import { Diff, TextDiff, countLines } from './ui/diff'
 import './sheet.css'
@@ -206,12 +206,13 @@ export function Sheet({ target, version, busy, over, close, save, way, project, 
   ]
   // Not the page with "Off in all" for hooks: that would also stop the ones that protect.
   const at = parts.find((x) => x.value === part)?.value ?? (e.kind === 'hook' ? 'versions' : parts[0]!.value)
+  const seenIn = ground.loaded(project.id, e)
   const each = e.when === 'startup' ? 'At every start' : e.when === 'message' ? 'On each message' : 'At each tool call'
   return frame(
     <>
       <dl className="facts">
         <div><dt>{each}</dt><dd>{e.tokens || e.kind !== 'hook' ? `${k(e.tokens)} tokens` : 'Not in the log'}</dd></div>
-        {e.used !== null && <div><dt>In {plural(project.use_sessions, 'session')} here</dt><dd className={e.used === 0 && !e.last_used ? 'idle' : ''}>{e.used > 0 ? `Used ${plural(e.used, 'time')}` : 'No use found'}</dd></div>}
+        {e.used !== null && <div><dt>{e.used > 0 || seenIn >= ENOUGH ? `In ${plural(e.used > 0 ? project.use_sessions : seenIn, 'session')} here` : seenIn ? `Only in ${plural(seenIn, 'session')} here so far` : 'Use here'}</dt><dd className={e.used === 0 && !e.last_used && seenIn >= ENOUGH ? 'idle' : ''}>{e.used > 0 ? `Used ${plural(e.used, 'time')}` : seenIn >= ENOUGH ? 'No use found' : 'No use yet'}</dd></div>}
         {e.last_used && <div><dt>Last used</dt><dd>{ago(e.last_used).replace(/^./, (c) => c.toUpperCase())}</dd></div>}
       </dl>
       {s ? (

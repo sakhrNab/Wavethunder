@@ -61,6 +61,8 @@ export interface Item {
   builtin: boolean
   switch: Switch | null
   why: string | null
+  /** In how many of the sessions known here it was loaded. Missing until the timeline was read. */
+  loaded?: number
 }
 export interface Pulse { at: number; when: When; chars: number }
 export interface Project {
@@ -397,8 +399,39 @@ export function totals(p: Project, d: Drafts): Totals {
   return { now: p.start_tokens, after: p.start_tokens - saved, saved, byScope, unknown }
 }
 
-/** Tools that load here with no use found. Only tools: for the rest, use cannot be observed. */
-export const idle = (p: Project) => startupSources(p).filter((s) => s.family === 'tools' && s.used === 0 && !noSwitch(s))
+/** Loaded in fewer sessions than this, a thing had no real chance to be used, so nothing is said against it. */
+export const ENOUGH = 10
+/** A connector or server nobody was seen to use, though enough sessions loaded it. Only tools: for the rest, use cannot be observed. */
+export const unusedTool = (s: Source) => s.family === 'tools' && s.used === 0 && !noSwitch(s) && loadedIn(s) >= ENOUGH
+export const loadedIn = (s: Source) => Math.max(0, ...s.items.map((i) => i.loaded ?? 0))
+export const idle = (p: Project) => startupSources(p).filter(unusedTool)
+/** What may be said of a thing without a use, by the number of sessions that loaded it. */
+export const noUse = (seen: number) => (seen >= ENOUGH ? `No use found in ${seen} sessions` : seen === 0 ? 'No use yet' : `No use yet, only in ${plural(seen, 'session')}`)
+
+/** Any thing as a page knows it. */
+export interface Thing { kind: string; name: string; switch: Switch | null }
+/** Counts for each project the sessions that loaded a thing, over as many sessions as its uses were counted in. */
+export function countLoaded(projects: readonly Project[], data: TimelineData | null): (project: string, x: Thing, id?: string) => number | undefined {
+  if (!data) return () => undefined
+  const switches = new Map(projects.flatMap((p) => p.items.flatMap((i) => (i.switch && i.switch.control !== 'hooks' && i.switch.control !== 'memory' ? [[i.id, refId(i.switch)] as const] : []))))
+  const all = new Map(projects.map((p) => {
+    const n = new Map<string, number>()
+    for (const [, , on] of data.projects.find((l) => l.id === p.id)?.sessions.slice(-p.use_sessions) ?? []) {
+      // One session counts once, however many of its things share a name or a switch.
+      const keys = new Set(on.flatMap((i) => { const t = data.things[i]!; const s = switches.get(t.item); return [`id ${t.item}`, `${t.kind} ${t.name.toLowerCase()}`, ...(s ? [`ref ${s}`] : [])] }))
+      for (const key of keys) n.set(key, (n.get(key) ?? 0) + 1)
+    }
+    return [p.id, n] as const
+  }))
+  return (project, x, id) => {
+    const n = all.get(project)
+    const own = x.switch && x.switch.control !== 'hooks' && x.switch.control !== 'memory' ? `ref ${refId(x.switch)}` : ''
+    return n && Math.max(n.get(`id ${id}`) ?? 0, n.get(`${x.kind} ${x.name.toLowerCase()}`) ?? 0, n.get(own) ?? 0)
+  }
+}
+export function withLoaded(projects: readonly Project[], count: ReturnType<typeof countLoaded>): Project[] {
+  return projects.map((p) => ({ ...p, items: p.items.map((i) => { const n = count(p.id, i, i.id); return n === undefined ? i : { ...i, loaded: n } }) }))
+}
 export const sum = (xs: readonly Source[]) => xs.reduce((n, s) => n + s.tokens, 0)
 
 export const k = (n: number): string => n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` : (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
@@ -460,14 +493,6 @@ export function titleOf(e: { kind: Kinds; name: string }): string {
 /** Without its ending, and without one word broken off at it. */
 export const plainFile = (name: string) => (KNOWN_FILE.test(name.split('/').at(-1)!) ? name : name.replace(/\.(md|sh|py|m?js|ts|cmd|rb)$/, ''))
 
-/** What the screen may honestly say about use. Helper sessions are not read. */
-export function useText(s: Source, p: Project): string {
-  if (s.scope === 'fixed') return 'Always loads'
-  if (s.scope === 'rest') return 'Measured, but not listed in the session log'
-  if (s.used === null) return 'Use cannot be measured'
-  if (s.used === 0) return `No use found in ${plural(p.use_sessions, 'session')}`
-  return `Used ${plural(s.used, 'time')} in ${plural(p.use_sessions, 'session')}`
-}
 
 /** A connector that was renamed keeps its key, so it gets its newest name in every project. */
 export function visible(r: Report): Project[] {
@@ -489,8 +514,10 @@ export interface Ground {
   set: SetMap
   /** The most a switch weighs in any project, or what it weighed in the last session of this one. */
   size: (ref: string, project?: string) => number
+  /** In how many sessions of a project a thing was loaded. */
+  loaded: (project: string, x: Thing) => number
 }
-export function groundOf(projects: readonly Project[], set: SetMap): Ground {
+export function groundOf(projects: readonly Project[], set: SetMap, count: ReturnType<typeof countLoaded> = () => undefined): Ground {
   const sizes = new Map<string, number>()
   const own = new Map<string, Map<string, number>>()
   for (const p of projects) {
@@ -499,7 +526,7 @@ export function groundOf(projects: readonly Project[], set: SetMap): Ground {
     for (const i of p.items) if (i.switch && i.when === 'startup') mine.set(refId(i.switch), (mine.get(refId(i.switch)) ?? 0) + i.tokens)
     for (const [ref, n] of mine) sizes.set(ref, Math.max(sizes.get(ref) ?? 0, n))
   }
-  return { set, size: (ref, project) => (project !== undefined && own.has(project) ? own.get(project)!.get(ref) : sizes.get(ref)) ?? 0 }
+  return { set, loaded: (project, x) => count(project, x) ?? 0, size: (ref, project) => (project !== undefined && own.has(project) ? own.get(project)!.get(ref) : sizes.get(ref)) ?? 0 }
 }
 /** What one change of a setting weighs at a start there, before and after. No number where nothing is known or nothing changes.
  *  What goes off can only save what this project loaded last time. What comes on is measured where it did load. */

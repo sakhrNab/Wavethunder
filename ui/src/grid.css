@@ -29,7 +29,7 @@
 .town.here span { color: var(--text); font-weight: 640; }
 
 .street { position: sticky; left: 0; z-index: 2; display: flex; align-items: center; gap: 10px; height: 50px; padding: 10px 16px 0 32px; font-size: 16px; background: #0d2028; }
-.street .wt-icon { color: var(--c); }
+.street .wt-icon { color: var(--i, var(--c)); }
 .street-sum { display: flex; align-items: center; height: 50px; padding: 10px 6px 0; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .source { position: sticky; left: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; padding: 0 18px 0 32px; background: #0d2028; }
 .source.picked { background: var(--selected); }

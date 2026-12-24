@@ -50,6 +50,11 @@ mail program (kinds), city lights at night (board), a river seen from above with
     and what gets there when: hooks, subagents and most likely skills at once, plugins after `/reload-plugins`,
     texts after `/clear` or `/compact`, connectors from the next start. What is loaded stays in the conversation until
     `/clear` or `/compact`. Skills and connectors are not documented one by one; the words say so ("most likely").
+14. **"No use found" needs a real chance.** It is only said, and orange is only shown, where at least 10 sessions loaded
+    the thing and none used it, with that number of sessions. Below that it is "No use yet" or "Too early to say", in
+    the calm colour, and no button offers to switch it off as unused. What had loaded before is "back", not "new".
+15. An open row keeps its red or green. The first session known is a list, not a change. An edit that was undone and put
+    back on one day is told once.
 
 | Where a change appears | Its lines | Its way back |
 |---|---|---|
