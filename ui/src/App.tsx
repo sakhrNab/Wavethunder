@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { type Load, type Running, applySetups, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup, useTimeline } from './api'
+import { type Load, type Running, applySetups, seenUpTo, useFresh, usePulse, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useReport, useRunning, useSetup, useTimeline } from './api'
+import { AdvicePage } from './Advice'
 import { Grid } from './Grid'
 import { KINDS, type Tab, countOf, kindOf, switchesOf } from './kinds'
 import { LimitsPage } from './Limits'
 import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
+import { NewsBar, NewsPage, arrivals } from './News'
 import { type One, type OneState, OneBar, Scope, useOne } from './One'
 import { draftsForOne, groundForOne, projectForOne, setupForOne } from './alone'
 import { SetupPage } from './Setup'
@@ -98,8 +100,8 @@ function withPicks(d: Drafts, changes: ReturnType<typeof difference>): Drafts {
   return out
 }
 
-type Page = 'strike' | 'setup' | 'limits' | 'grid' | 'time'
-const PAGES: readonly Page[] = ['strike', 'setup', 'limits', 'grid', 'time']
+type Page = 'strike' | 'setup' | 'limits' | 'advice' | 'news' | 'grid' | 'time'
+const PAGES: readonly Page[] = ['strike', 'setup', 'limits', 'advice', 'news', 'grid', 'time']
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
 const remembered = (name: string) => sessionStorage.getItem(`wt-${name}`) ?? ''
 const remember = (name: string, value: string) => sessionStorage.setItem(`wt-${name}`, value)
@@ -137,6 +139,13 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const setup = useSetup(project?.id ?? GLOBAL, version)
   const everywhere = useSetup(GLOBAL, version).data
   const running = useRunning(version)
+  /** Something started loading: then everything is read again by itself, but never while a person's change is on its way. */
+  const refresh = () => { if (step !== null || scanning) return false; setVersion((v) => v + 1); again(); return true }
+  usePulse(refresh)
+  const fresh = useFresh(version)
+  const arrived = useMemo(() => arrivals(fresh.data?.items ?? [], projects), [fresh.data, projects])
+  /** The bar was put off. It comes back when there is more than then. */
+  const [later, setLater] = useState(() => Number(remembered('later')))
   const select = (next: string) => { remember('project', next); setId(next) }
   const one = useOne({ project, running, sessions: setup.data?.sessions ?? [], version, queue })
   /** The pages about what a session loads can speak of one session. The others tell of every one there was. */
@@ -249,7 +258,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   return (
     <GroundProvider value={aloneGround}>
       <nav className="side" aria-label="Places">
-        <p className="brand"><Icon name="bolt" size={20} />Wavethunder</p>
+        <p className="brand"><Icon name="bolt" size={20} />Wavethunder
+          <button type="button" className={`bell${arrived.length ? ' rings' : ''}`} aria-current={page === 'news' ? 'page' : undefined} aria-label={arrived.length ? `New: ${plural(arrived.length, 'thing')} since you last looked` : 'Nothing new'} data-tip={arrived.length ? 'What is new' : 'Nothing new'} onClick={() => open('news')}><Icon name="news" size={18} />{arrived.length > 0 && <b>{arrived.length}</b>}</button>
+        </p>
         <div className="side-who">
           <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
           <Scope one={one} running={running} project={project.id} here={canOne} turnTo={(v) => { if (v === 'every') return one.choose(null); if (v === 'new') one.begin(); else one.choose(v); if (!canOne) open('strike') }} />
@@ -259,6 +270,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
             {place('strike', 'bolt', 'Overview')}
             {KINDS.map((x) => place('setup', x.icon, x.label, { tab: x.id, family: x.family, size: screen.setup.data ? countOf(x, screen.setup.data, screen.drafts) : undefined, live: x.id === 'session' ? running.filter((r) => r.project === project.id).length : 0 }))}
             {place('limits', 'limit', 'Limits', { size: (inOne ? Object.keys(one.picks).filter((r) => r.startsWith('limit:')) : (set[project.id] ?? []).filter((r) => r.control === 'limit')).length || undefined })}
+            {place('advice', 'advice', 'Advice')}
           </ul>
           <h2>Every project</h2>
           <ul>{place('grid', 'board', 'All projects', { size: projects.length })}{place('time', 'timeline', 'Timeline')}</ul>
@@ -296,10 +308,12 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'grid' && <Grid {...screen} visit={(p) => { select(p); open('strike') }} />}
           {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} sheet={sheet} />}
           {page === 'limits' && <LimitsPage key={`${project.id}.${one.id ?? ''}`} {...screen} />}
+          {page === 'advice' && <AdvicePage {...all} busy={busy} />}
+          {page === 'news' && <NewsPage {...all} fresh={fresh} list={arrived} busy={busy} again={fresh.retry} toTimeline={() => open('time')} />}
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}
           {target && page !== 'setup' && sheet(target, closeSheet)}
         </div>
-        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : inOne ? <OneBar one={one} project={screen.project} running={running} sessions={setup.data?.sessions ?? []} waiting={Object.keys(drafts[project.id] ?? {}).length} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
+        {ask !== null ? <Back to={versions.find((v) => v.id === ask) ?? null} versions={versions} busy={busy} cancel={() => setAsk(null)} go={() => goTo(ask)} /> : inOne ? <OneBar one={one} project={screen.project} running={running} sessions={setup.data?.sessions ?? []} waiting={Object.keys(drafts[project.id] ?? {}).length} /> : arrived.length > 0 && arrived.length !== later && page !== 'news' && !waiting && !notice && !failed ? <NewsBar list={arrived} show={() => open('news')} seen={() => { void seenUpTo(fresh.data!.at).then(fresh.retry) }} later={() => { remember('later', String(arrived.length)); setLater(arrived.length) }} /> : <Waiting drafts={drafts} projects={projects} names={names} running={running} about={page === 'grid' ? null : project.id} shared={{ id: project.id, with: setup.data?.shared_with ?? [] }} busy={busy} notice={failed ? { text: notice?.text ?? 'Your projects could not be read again', problems: [...(notice?.problems ?? []), `What you see may be old, because your projects could not be read again: ${failed} Press Scan again.`] } : notice} clearNotice={() => setNotice(null)} apply={apply}
           forget={(at, ref) => setDrafts(at === null ? {} : ref ? forgetOne(drafts, at, ref) : { ...drafts, [at]: {} })} />}
       </div>
     </GroundProvider>

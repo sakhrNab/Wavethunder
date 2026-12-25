@@ -54,11 +54,12 @@ words!(Tool, Tool::Claude => "claude", Tool::Codex => "codex");
 words!(Act, Act::Off => "off", Act::Name => "name", Act::Manual => "manual", Act::Shorten => "shorten");
 
 impl Tool {
-    /// What the tool adds of its own to every question, measured with Claude Code 2.1.358 and Codex 0.145.
+    /// What the tool adds of its own to every question, and about 2000 for the answer. Measured with Claude Code 2.1.358
+    /// and Codex 0.145.
     fn own(self) -> usize {
         match self {
-            Tool::Claude => 1200,
-            Tool::Codex => 14_500,
+            Tool::Claude => 3200,
+            Tool::Codex => 16_500,
         }
     }
 }
@@ -105,7 +106,8 @@ pub struct Preview {
 
 impl Question {
     pub fn preview(&self, tool: Tool) -> Preview {
-        Preview { tokens: self.text.chars().count().div_ceil(4) + tool.own(), things: self.lines.len(), text: self.text.clone() }
+        // Numbers, bars and paths are more tokens than prose: two questions about real projects came to 2.4 and 2.6 letters each.
+        Preview { tokens: (RULES.len() + self.text.chars().count()) * 2 / 5 + tool.own(), things: self.lines.len(), text: self.text.clone() }
     }
 }
 
@@ -227,10 +229,17 @@ pub fn about_project(home: &Path, p: &Project, all: &[Project], store: &mut Stor
     }
     list.sort_by_key(|x| std::cmp::Reverse(x.0.tokens));
     list.truncate(MOST);
-    let lines = list.iter().enumerate().map(|(i, (e, _, acts, n))| {
+    // The use of a plugin is that of everything it brings.
+    let used = |e: &Entry, what: &Ref| {
+        if e.kind != Kind::Plugin {
+            return e.used;
+        }
+        p.items.iter().filter(|i| i.switch.as_ref().is_some_and(|s| s.what == *what)).filter_map(|i| i.used).reduce(|a, b| a + b)
+    };
+    let lines = list.iter().enumerate().map(|(i, (e, what, acts, n))| {
         let place = if e.builtin { "comes with Claude Code" } else if e.scope == Scope::Project { "only this project" } else { "global" };
         let about = plain(&about(e, home), ABOUT);
-        format!("{} | {} | {place} | {} | {} | {} | {}{}{about}", i + 1, kind_word(e.kind), e.tokens, use_words(e.used, *n), act_words(acts), plain(&e.name, 80), if about.is_empty() { "" } else { ": " })
+        format!("{} | {} | {place} | {} | {} | {} | {}{}{about}", i + 1, kind_word(e.kind), e.tokens, use_words(used(e, what), *n), act_words(acts), plain(&e.name, 80), if about.is_empty() { "" } else { ": " })
     });
     let text = format!(
         "Give advice for one project. Leave `keep` empty.\n\nProject: {} ({}{}). A session here starts with {} tokens, of which {} come from the list below. {} sessions were looked at.\n\nnumber | kind | where it comes from | tokens at every start | use | what you may answer | name: what it says about itself\n{}\n",
@@ -241,13 +250,16 @@ pub fn about_project(home: &Path, p: &Project, all: &[Project], store: &mut Stor
 
 /// What to ask about the things that load into every project.
 pub fn about_all(home: &Path, all: &[Project], store: &mut Store) -> Result<Question, String> {
-    struct Thing<'a> { kind: Kind, name: &'a str, tokens: usize, choices: Vec<State>, known: bool, used: Vec<(usize, usize)>, loaded: usize }
-    let projects: Vec<&Project> = all.iter().filter(|p| p.exists && !p.temporary).take(MOST_PROJECTS).collect();
+    struct Thing { kind: Kind, name: String, tokens: usize, choices: Vec<State>, known: bool, used: Vec<(usize, usize)>, loaded: usize }
+    let mut projects: Vec<&Project> = all.iter().filter(|p| p.exists && !p.temporary).collect();
+    // Only so many are named. Those where global things were used come first, because they decide what stays on.
+    let uses = |p: &Project| p.items.iter().filter(|i| i.scope == Scope::Global && i.when == When::Startup).filter_map(|i| i.used).sum::<usize>();
+    projects.sort_by_cached_key(|p| std::cmp::Reverse((uses(p), p.sessions)));
     let mut things: BTreeMap<Ref, Thing> = BTreeMap::new();
     for (at, p) in projects.iter().enumerate() {
         for i in p.items.iter().filter(|i| i.scope == Scope::Global && i.when == When::Startup && !matches!(i.kind, Kind::Hook | Kind::Memory)) {
             let Some(s) = i.switch.as_ref().filter(|s| (if s.own == State::Inherit { s.inherited } else { s.own }) == State::On) else { continue };
-            let t = things.entry(s.what.clone()).or_insert(Thing { kind: if s.what.control == Control::Plugin { Kind::Plugin } else { i.kind }, name: &i.name, tokens: 0, choices: s.choices.clone(), known: false, used: vec![], loaded: 0 });
+            let t = things.entry(s.what.clone()).or_insert(Thing { kind: if s.what.control == Control::Plugin { Kind::Plugin } else { i.kind }, name: if s.what.control == Control::Plugin { s.what.key.split('@').next().unwrap_or_default().into() } else { i.name.clone() }, tokens: 0, choices: s.choices.clone(), known: false, used: vec![], loaded: 0 });
             // A plugin is many things behind one switch.
             let here: usize = p.items.iter().filter(|x| x.when == When::Startup && x.switch.as_ref().is_some_and(|y| y.what == s.what)).map(|x| x.tokens).sum();
             t.tokens = t.tokens.max(here);
@@ -276,15 +288,19 @@ pub fn about_all(home: &Path, all: &[Project], store: &mut Store) -> Result<Ques
         if acts.is_empty() {
             continue;
         }
-        let used = if !t.known { "use not known".into() } else if t.used.is_empty() { "used nowhere".into() } else { format!("used in {}", t.used.iter().take(8).map(|(p, n)| format!("P{} ({n} times)", p + 1)).collect::<Vec<_>>().join(", ")) };
+        let used = if !t.known { "use not known".into() } else if t.used.is_empty() { "used nowhere".into() } else {
+            let named: Vec<String> = t.used.iter().filter(|u| u.0 < MOST_PROJECTS).take(8).map(|(p, n)| format!("P{} ({n} times)", p + 1)).collect();
+            let more = t.used.len() - named.len();
+            format!("used in {}{}", named.join(", "), if more > 0 { format!(" and {more} more, it stays on there") } else { String::new() })
+        };
         let about = plain(words.get(&what).map_or("", String::as_str), ABOUT);
-        lines.push(format!("{} | {} | {} | loads in {} projects | {used} | {} | {}{}{about}", out.len() + 1, kind_word(t.kind), t.tokens, t.loaded, act_words(&acts), plain(t.name, 80), if about.is_empty() { "" } else { ": " }));
+        lines.push(format!("{} | {} | {} | loads in {} projects | {used} | {} | {}{}{about}", out.len() + 1, kind_word(t.kind), t.tokens, t.loaded, act_words(&acts), plain(&t.name, 80), if about.is_empty() { "" } else { ": " }));
         out.push(Line { what, acts, used_in: t.used.iter().map(|u| u.0).collect() });
     }
-    let named = projects.iter().enumerate().map(|(i, p)| format!("P{}: {} ({}), starts with {} tokens, {} sessions", i + 1, plain(&p.name, 60), traits_of(&p.cwd), p.start_tokens, p.sessions));
+    let named = projects.iter().take(MOST_PROJECTS).enumerate().map(|(i, p)| format!("P{}: {} ({}), starts with {} tokens, sessions: {}", i + 1, plain(&p.name, 60), traits_of(&p.cwd), p.start_tokens, p.sessions));
     let text = format!(
-        "Give advice for what loads into every project. `off` means off everywhere except in the projects you name in `keep` by their numbers (12 for P12): keep a thing where it was used and where it clearly fits what the project is. With any other answer leave `keep` empty.\n\nProjects:\n{}\n\nnumber | kind | tokens at every start | where | use | what you may answer | name: what it says about itself\n{}\n",
-        named.collect::<Vec<_>>().join("\n"), lines.join("\n")
+        "Give advice for what loads into every project. `off` means off everywhere except in the projects you name in `keep` by their numbers (12 for P12): keep a thing where it was used and where it clearly fits what the project is. With any other answer leave `keep` empty. Where a thing was used it stays on in any case.\n\nProjects{}:\n{}\n\nnumber | kind | tokens at every start | where | use | what you may answer | name: what it says about itself\n{}\n",
+        if projects.len() > MOST_PROJECTS { format!(", {MOST_PROJECTS} of {}", projects.len()) } else { String::new() }, named.collect::<Vec<_>>().join("\n"), lines.join("\n")
     );
     Ok(Question { text, lines: out, projects: projects.iter().map(|p| p.cwd.to_string_lossy().into_owned()).collect() })
 }

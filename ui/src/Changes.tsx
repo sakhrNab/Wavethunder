@@ -26,7 +26,7 @@ export function known(projects: readonly Project[]) {
 }
 export type Known = ReturnType<typeof known>
 
-const NOUN: Record<string, string> = { connector: 'connector', mcp: 'MCP server', skill: 'skill', agent: 'subagent', instructions: 'instructions', memory: 'memory', hook: 'hook' }
+export const NOUN: Record<string, string> = { connector: 'connector', mcp: 'MCP server', skill: 'skill', agent: 'subagent', instructions: 'instructions', memory: 'memory', hook: 'hook' }
 
 /** One thing in one project, as it is set now, with the switch to change it. */
 export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set, said }: { t: Seen; id: string; info: Known; said?: boolean } & Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'>) {
@@ -44,13 +44,13 @@ export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set
 }
 
 type Sign = Entry['kind'] | 'limit'
-const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit' }
+export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit' }
 /** The sign of a kind, in its colour. */
-const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' ? <span className="kind-mark core"><Icon name="limit" size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
+export const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' ? <span className="kind-mark core"><Icon name="limit" size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
 
 interface TurnProps extends Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'> { /** The projects the line speaks of. */ ids: readonly string[]; info: Known }
 /** One thing in the projects of a line: whether it is on there now, and whether a choice for it waits. */
-const standing = (t: Seen, { ids, info, projects, drafts, set }: TurnProps) => ids.flatMap((id) => {
+export const standing = (t: Seen, { ids, info, projects, drafts, set }: TurnProps) => ids.flatMap((id) => {
   const p = projects.find((x) => x.id === id)
   const s = p && (p.items.find((i) => i.id === t.item)?.switch ?? info.switches.get(t.item))
   // Hooks and memory only switch all together, so one line must never do it.
@@ -68,7 +68,7 @@ export function parted(gone: readonly number[], things: readonly Seen[], later: 
 }
 
 /** The way back for one line: Undo while things stand as the line says, Redo once a choice against it waits, else why not. */
-function turnOf(t: Seen, came: boolean, later: boolean, props: TurnProps): { why: string; act: ReactNode } {
+export function turnOf(t: Seen, came: boolean, later: boolean, props: TurnProps): { why: string; act: ReactNode } {
   const { drafts, setDrafts, info, ids, names } = props
   const all = standing(t, props)
   const where = ids.length === 1 ? names.get(ids[0]!) : `${ids.length} projects`
@@ -92,11 +92,11 @@ export function TurnAll({ came, gone, ...props }: { came: readonly Seen[]; gone:
   return null
 }
 
-interface ThingProps extends TurnProps { gone: readonly number[]; came: readonly number[]; things: readonly Seen[]; label: string; most: number; open: (t: Seen) => void; /** It loaded again in the newest session. */ later: (thing: number) => boolean; tag?: (thing: number, came: boolean) => string; /** The first session known: nothing changed, this is what was there. */ still?: boolean }
+interface ThingProps extends TurnProps { gone: readonly number[]; came: readonly number[]; things: readonly Seen[]; label: string; most: number; open: (t: Seen) => void; /** It loaded again in the newest session. */ later: (thing: number) => boolean; tag?: (thing: number, came: boolean) => string; /** The first session known: nothing changed, this is what was there. */ still?: boolean; /** What a thing weighed then, where that is not its weight now. */ weigh?: (thing: number) => number }
 /** Things that came and went, the largest first. What only did not load is folded away. */
-export function ThingDiff({ gone, came, things, label, most, open, later, tag, still, ...props }: ThingProps) {
+export function ThingDiff({ gone, came, things, label, most, open, later, tag, still, weigh, ...props }: ThingProps) {
   const { info } = props
-  const size = (i: number) => info.sizes.get(things[i]!.item) ?? 0
+  const size = weigh ?? ((i: number) => info.sizes.get(things[i]!.item) ?? 0)
   const row = (kind: DiffRow['kind']) => (i: number): DiffRow => {
     const t = things[i]!
     const on = kind === 'new'

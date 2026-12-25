@@ -425,6 +425,6 @@ function signPart({ d, text, tone }: Sign): Part {
   const shape = new Path2D(d)
   return { outer: shape, inner: shape, middle: lane([[300, 0], [300, SIDE]]), width: 60, tone, lanes: [], text, size: 15, cells: columns(shape, [126, 44, 480, 560], 15) }
 }
-export function BigBolt({ calm }: { calm?: boolean }) {
-  return <span className="big-bolt" aria-hidden="true"><Flow w={SIDE} h={SIDE} strands={[]} sign={{ d: SIGN_D, text: SIGN_TEXT, tone: calm ? 'dark' : 'lit' }} /></span>
+export function BigBolt({ calm, text }: { calm?: boolean; /** What rains in it, instead of the names of the kinds. */ text?: string }) {
+  return <span className="big-bolt" aria-hidden="true"><Flow w={SIDE} h={SIDE} strands={[]} sign={{ d: SIGN_D, text: text || SIGN_TEXT, tone: calm ? 'dark' : 'lit' }} /></span>
 }

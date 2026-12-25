@@ -1,8 +1,8 @@
 //! What came into the sessions since the person last looked, and what one project loaded on every day before.
 
-use crate::{catalog::listed, scan::Project, store::{Store, Thing}};
+use crate::{catalog::listed, controls::Control, scan::Project, store::{Store, Thing}};
 use serde::Serialize;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 const DAY: i64 = 86_400;
 /// Before the person confirmed anything, a week is told.
@@ -19,6 +19,8 @@ const GREW: i64 = 200;
 #[derive(Debug, Serialize)]
 pub struct News {
     pub since: i64,
+    /// When this was read.
+    pub at: i64,
     /// Nothing was ever confirmed, so `since` is only a week ago.
     pub first: bool,
     pub items: Vec<Came>,
@@ -80,6 +82,17 @@ fn fresh(runs: &[Run], since: i64) -> Vec<Fresh> {
         .collect()
 }
 
+/// How many lines the page shows: a plugin is one, whatever it brings.
+pub fn count(items: &[Came], projects: &[Project]) -> usize {
+    let mut plugins: BTreeMap<&str, &str> = BTreeMap::new();
+    for i in projects.iter().flat_map(|p| &p.items) {
+        if let Some(s) = i.switch.as_ref().filter(|s| s.what.control == Control::Plugin) {
+            plugins.insert(&i.id, &s.what.key);
+        }
+    }
+    items.iter().map(|c| (plugins.get(c.item.as_str()).copied().unwrap_or(&c.item), c.was.is_some())).collect::<BTreeSet<_>>().len()
+}
+
 fn runs(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<Run>, String> {
     listed(home, p, store)?.iter().map(|s| Ok(Run { at: s.begun(), things: store.session_things(&s.id)?.into_iter().collect() })).collect()
 }
@@ -105,7 +118,7 @@ pub fn news(home: &Path, projects: &[Project], store: &mut Store, now: i64) -> R
     let mut items: Vec<Came> = found.into_values().collect();
     let weight = |c: &Came| c.projects.iter().map(|p| p.1 - c.was.unwrap_or(0)).sum::<i64>();
     items.sort_by_key(|c| (-weight(c), c.name.clone()));
-    Ok(News { since, first: looked.is_none(), items })
+    Ok(News { since, at: now, first: looked.is_none(), items })
 }
 
 /// Every session of one project that lists what it loaded, the oldest first: when it began, what it started with, and the

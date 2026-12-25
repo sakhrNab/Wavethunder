@@ -1,0 +1,28 @@
+/* Advice. The start comes down at the left and gets thinner with every line. */
+.advice { position: relative; }
+.advice-whose { position: relative; z-index: 2; padding: 20px 32px 0; }
+.advice > header { padding-top: 18px; }
+.advice q { quotes: none; }
+.advise-by { font-size: 14px; color: var(--soft); }
+
+.cuts .arrival { align-items: start; grid-template-columns: 210px 40px minmax(0, 1fr) auto 190px; min-height: 92px; padding: 16px 0 14px; }
+.cuts .arrival-name { padding: 0; gap: 3px; cursor: auto; }
+.cuts .arrival-name button { justify-self: start; padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.cuts .arrival-name:hover b { text-decoration: none; } .cuts .arrival-name button:hover b { text-decoration: underline; }
+.cuts .arrival-name p { max-width: 66ch; font-size: 15px; color: var(--soft); }
+.cuts .arrival-size > b.cut { color: var(--gone); }
+.cuts .taken .mark, .cuts .taken .arrival-name, .cuts .taken .arrival-size { opacity: .62; }
+.cut-end { position: relative; display: flex; align-items: center; gap: 18px; min-height: 64px; padding-left: 290px; color: var(--soft); }
+.cut-end b { margin-right: 6px; font-size: 30px; font-weight: 760; font-stretch: 108%; letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--text); }
+.cut-end p { font-size: 15px; }
+
+.advise { position: relative; flex: 1; display: grid; align-content: center; justify-items: start; padding: 0 32px 9vh; overflow: hidden; }
+.advise > :not(.big-bolt) { position: relative; }
+.advise h1 { max-width: 560px; }
+.advise .lead { max-width: 50ch; margin-top: 14px; font-size: 17px; }
+.advise .wt-segmented { margin-top: 20px; }
+.advise-note { max-width: 60ch; margin-top: 14px; font-size: 14px; color: var(--soft); }
+.advise-wrong { display: flex; align-items: center; gap: 8px; max-width: 60ch; margin-top: 14px; font-size: 15px; color: var(--idle); }
+.advise-clock { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.advise-text { width: min(100%, 900px); max-height: 300px; margin: 18px 0 0; padding: 14px 16px; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); background: var(--track); border-radius: 10px; }
+@media (max-width: 1279px) { .advice-whose, .advise { padding-inline: 22px; } .cuts .arrival { grid-template-columns: 180px 40px minmax(0, 1fr) auto 180px; } .cut-end { padding-left: 252px; } }

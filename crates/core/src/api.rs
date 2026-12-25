@@ -113,18 +113,18 @@ impl Api {
     fn pulse(&mut self) -> Reply {
         // Before the first report there is nothing to compare with.
         if self.last.generated == 0 {
-            return Ok(json!({"stamp": 0, "news": 0}));
+            return Ok(json!({"stamp": 0, "news": 0, "ready": false}));
         }
         self.eye.look(&self.home, &self.last.projects);
         if self.fresh.is_none_or(|f| f.0 != self.eye.stamp) {
             self.news()?;
         }
-        Ok(json!({"stamp": self.eye.stamp, "news": self.fresh.map_or(0, |f| f.1)}))
+        Ok(json!({"stamp": self.eye.stamp, "news": self.fresh.map_or(0, |f| f.1), "ready": true}))
     }
 
     fn news(&mut self) -> Reply {
         let news = news::news(&self.home, &self.last.projects, &mut self.store, now())?;
-        self.fresh = Some((self.eye.stamp, news.items.len()));
+        self.fresh = Some((self.eye.stamp, news::count(&news.items, &self.last.projects)));
         value(news)
     }
 
