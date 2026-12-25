@@ -20,7 +20,8 @@ export function known(projects: readonly Project[]) {
     scopes.set(i.id, i.scope)
     if (i.when === 'startup') sizes.set(i.id, Math.max(sizes.get(i.id) ?? 0, i.tokens))
   }
-  const label = (t: Seen) => readable((names.get(t.item) ?? t.name).split('/').slice(-2).join('/'))
+  // A skill named like the plugin it comes from says its name once.
+  const label = (t: Seen) => readable((names.get(t.item) ?? t.name).split('/').slice(-2).join('/')).replace(/^([^:]+):\1$/, '$1')
   const target = (t: Seen): Target => { const s = switches.get(t.item); return { kind: t.kind as Target['kind'], ref: s && s.control !== 'hooks' && s.control !== 'memory' ? refId(s) : null, name: t.name } }
   return { switches, scopes, sizes, label, target }
 }
@@ -48,7 +49,7 @@ export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: '
 /** The sign of a kind, in its colour. */
 export const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' ? <span className="kind-mark core"><Icon name="limit" size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
 
-interface TurnProps extends Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'> { /** The projects the line speaks of. */ ids: readonly string[]; info: Known }
+interface TurnProps extends Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'> { /** The projects the line speaks of. */ ids: readonly string[]; info: Known; /** The button says what it does, where the line tells how things are and not what was done. */ plain?: boolean }
 /** One thing in the projects of a line: whether it is on there now, and whether a choice for it waits. */
 export const standing = (t: Seen, { ids, info, projects, drafts, set }: TurnProps) => ids.flatMap((id) => {
   const p = projects.find((x) => x.id === id)
@@ -69,14 +70,14 @@ export function parted(gone: readonly number[], things: readonly Seen[], later: 
 
 /** The way back for one line: Undo while things stand as the line says, Redo once a choice against it waits, else why not. */
 export function turnOf(t: Seen, came: boolean, later: boolean, props: TurnProps): { why: string; act: ReactNode } {
-  const { drafts, setDrafts, info, ids, names } = props
+  const { drafts, setDrafts, info, ids, names, plain } = props
   const all = standing(t, props)
   const where = ids.length === 1 ? names.get(ids[0]!) : `${ids.length} projects`
   const as = all.filter((x) => x.on === came)
-  if (all.length === 0) return { why: t.kind === 'hook' ? 'only with all hooks' : t.kind === 'memory' ? 'only with all memory' : 'no switch', act: null }
-  if (as.length > 0) return { why: '', act: <Button icon="undo" label={`Undo: switch ${info.label(t)} ${came ? 'off' : 'on'} in ${where}`} onClick={() => setDrafts(as.reduce((d, x) => flipOne(d, x.id, x.s, !came), drafts))}>Undo</Button> }
+  if (all.length === 0) return { why: t.kind === 'hook' || t.kind === 'memory' ? `${came ? 'goes off' : 'comes on'} only with all ${t.kind === 'hook' ? 'hooks' : 'memory'}` : 'no switch', act: null }
+  if (as.length > 0) return { why: '', act: <Button {...(plain ? {} : { icon: 'undo' as const })} label={`${plain ? 'Switch' : 'Undo: switch'} ${info.label(t)} ${came ? 'off' : 'on'} in ${where}`} onClick={() => setDrafts(as.reduce((d, x) => flipOne(d, x.id, x.s, !came), drafts))}>{plain ? `Switch ${came ? 'off' : 'on'}` : 'Undo'}</Button> }
   const waits = all.filter((x) => x.waits)
-  if (waits.length > 0) return { why: '', act: <><small className="yours">Waiting</small><Button icon="redo" label={`Redo: leave ${info.label(t)} ${came ? 'on' : 'off'} in ${where}`} onClick={() => setDrafts(waits.reduce((d, x) => forgetOne(d, x.id, refId(x.s)), drafts))}>Redo</Button></> }
+  if (waits.length > 0) return { why: '', act: <><small className="yours">Waiting</small><Button icon={plain ? 'undo' : 'redo'} label={`${plain ? 'Undo' : 'Redo'}: leave ${info.label(t)} ${came ? 'on' : 'off'} in ${where}`} onClick={() => setDrafts(waits.reduce((d, x) => forgetOne(d, x.id, refId(x.s)), drafts))}>{plain ? 'Undo' : 'Redo'}</Button></> }
   return { why: came ? 'off by now' : later ? 'on again since' : 'still switched on', act: null }
 }
 

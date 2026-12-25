@@ -18,6 +18,9 @@ describe('one day before', () => {
   it('takes the weight of that day, else the last known one before it, else the newest', () => {
     expect(days.map((d) => [d.size, [...d.on]])).toEqual([[60_000, [[1, 100], [2, 7]]], [62_000, [[1, 300], [2, 50], [3, 20]]], [61_000, [[1, 280], [3, 20]]]])
   })
+  it('weighs a thing as the last session of a day did, like every other page', () => {
+    expect([...pastDays([[at(0), 50_000, [[1, 900]]], [at(0) + 60, 50_000, [[1, 600]]]], () => 7)[0]!.on]).toEqual([[1, 600]])
+  })
   it('says what went, what came and what stayed since then', () => {
     expect(since(days[0]!, days[2]!)).toEqual({ gone: [2], came: [3], same: [1] })
     expect(since(days[2]!, days[2]!)).toEqual({ gone: [], came: [], same: [1, 3] })

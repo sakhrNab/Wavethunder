@@ -1,6 +1,6 @@
 /** What started loading since the person last looked. Each new thing strikes in as a branch of its own, as thick as the
  *  tokens it adds, and stays here until the person says that it was seen. */
-import { useMemo, useState } from 'react'
+import { type CSSProperties, Fragment, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
 import { type Came, type Fresh, type Load, seenUpTo, useTimeline } from './api'
 import { arrive } from './bolt'
@@ -8,14 +8,14 @@ import { NOUN, known, turnOf } from './Changes'
 import { iconOf, kindOf } from './kinds'
 import { type Kinds, type Project, type Target, k, plural, refId } from './model'
 import { Button, Icon, Name } from './ui/controls'
-import { Diff, Swap } from './ui/diff'
+import { Diff } from './ui/diff'
 import { BigBolt, Flow } from './ui/flow'
 import { useMarks } from './ui/marks'
 import { Reading } from './ui/reading'
 import './news.css'
 
 const DAY = 86_400
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
+const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })
 const midnight = () => new Date().setHours(0, 0, 0, 0) / 1000
 /** A moment as a person says it: today 14:02, yesterday 18:40, 12 Dec. */
 export const moment = (t: number) => { const m = midnight(); return t >= m ? `today ${clock(t)}` : t >= m - DAY ? `yesterday ${clock(t)}` : new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' }) }
@@ -53,32 +53,57 @@ export function hardest(list: readonly Arrival[]): { id: string; adds: number; o
   return { id, adds, of: sums.size }
 }
 
+/** What it all comes to, in words. The bar, the page and the bell speak of the same lines. */
+export function told(list: readonly Arrival[]): string {
+  const grew = list.filter((a) => a.grew).length
+  const came = list.length - grew
+  if (came === 0) return `${plural(grew, 'thing')} grew`
+  return `${plural(came, 'new thing')} ${came === 1 ? 'loads' : 'load'}${grew ? ` and ${grew} grew` : ''}`
+}
+
+/** What came at one moment belongs together, for it tells what happened. The heaviest moment is the first. */
+export function moments(list: readonly Arrival[]): { said: string; list: Arrival[] }[] {
+  const out = new Map<string, Arrival[]>()
+  for (const a of list) out.set(moment(a.at), [...(out.get(moment(a.at)) ?? []), a])
+  const sum = (l: readonly Arrival[]) => l.reduce((n, a) => n + a.adds, 0)
+  return [...out].map(([said, l]) => ({ said, list: l })).sort((a, b) => sum(b.list) - sum(a.list))
+}
+
 /** As many get a branch of their own. The rest is a list below. */
 const STRUCK = 7
 /** How thick all branches are together. */
 const FULL = 58
 
-function Row({ a, props, busy }: { a: Arrival; props: ScreenProps; busy: boolean }) {
+const capital = (s: string) => s && s[0]!.toUpperCase() + s.slice(1)
+function Row({ a, props, busy, timed }: { a: Arrival; props: ScreenProps; busy: boolean; /** Its moment is not said above it. */ timed: boolean }) {
   const { names, open, select, project } = props
   const ids = a.where.map((w) => w[0])
   const info = useMemo(() => known(props.projects), [props.projects])
   const first = a.parts[0]!
-  const { why, act } = turnOf(first, true, false, { ...props, ids, info })
+  const { why, act } = turnOf(first, true, false, { ...props, ids, info, plain: true })
   const place = ids.length === 1 ? names.get(ids[0]!)! : plural(ids.length, 'project')
   return (
     <li className={`arrival ${kindOf(a.kind).family}`}>
       <span className="mark"><Icon name={iconOf(a.kind)} size={20} /></span>
       <button type="button" className="arrival-name" onClick={() => { if (!ids.includes(project.id)) select(ids[0]!); open(a.target) }}>
         <b><Name>{a.name}</Name></b>
-        <small>{a.kind === 'plugin' ? `plugin, ${plural(a.parts.length, 'part')}` : NOUN[a.kind]}, {a.grew ? 'grew' : 'new'} in {place}, {moment(a.at)}</small>
+        <small>{a.kind === 'plugin' ? `plugin, ${plural(a.parts.length, 'part')}` : NOUN[a.kind]}, {a.grew ? 'grew' : 'new'} in {place}{timed && `, ${moment(a.at)}`}{a.grew && a.parts.length === 1 && `, was ${k(first.was!)}, now ${k(first.was! + a.adds)}`}</small>
       </button>
-      <span className="arrival-size">{a.grew && a.parts.length === 1 ? <Swap was={k(first.was!)} now={k(first.was! + a.adds)} /> : a.adds > 0 ? <b>+{k(a.adds)}</b> : <small>no size</small>}</span>
-      <span className="arrival-act">{a.grew ? <Button disabled={busy} onClick={() => { if (!ids.includes(project.id)) select(ids[0]!); open(a.target) }}>Open</Button> : act ?? <small>{why}</small>}</span>
+      <span className="arrival-size">{a.adds > 0 ? <b>+{k(a.adds)}</b> : <small>no size</small>}</span>
+      <span className="arrival-act">{a.grew ? <Button disabled={busy} onClick={() => { if (!ids.includes(project.id)) select(ids[0]!); open(a.target) }}>Open</Button> : act ?? <small>{capital(why)}</small>}</span>
     </li>
   )
 }
 
-function Strikes({ list, props, busy }: { list: readonly Arrival[]; props: ScreenProps; busy: boolean }) {
+/** Where a way is at this height. */
+const across = (way: readonly [number, number][], y: number) => { const i = Math.max(1, way.findIndex((p) => p[1] >= y)); const [a, b] = [way[i - 1]!, way[i]!]; return a[0] + ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1] || 1) }
+/** From the middle of a sign up to the middle of the line that says when. */
+const ABOVE = 58
+function Strikes({ list: all, props, busy }: { list: readonly Arrival[]; props: ScreenProps; busy: boolean }) {
+  const groups = useMemo(() => moments(all), [all])
+  // With a moment for nearly every line, each line says its own.
+  const grouped = groups.length <= 4
+  const list = useMemo(() => (grouped ? groups.flatMap((g) => g.list) : all), [groups, grouped, all])
   const [root, marks] = useMarks<HTMLUListElement>(list)
   const sum = Math.max(1, list.reduce((n, a) => n + a.adds, 0))
   const width = (a: Arrival) => Math.max(2.4, (a.adds / sum) * FULL)
@@ -86,7 +111,16 @@ function Strikes({ list, props, busy }: { list: readonly Arrival[]; props: Scree
   return (
     <ul className="arrivals" ref={root}>
       {ways.length > 0 && <li className="arrivals-bolt" aria-hidden="true" style={{ width: SIDE, height: marks.h }}><Flow w={SIDE} h={marks.h} strands={list.map((a, i) => ({ way: ways[i]!, width: width(a), tip: 0.7, tone: 'lit' as const, loads: [{ tokens: Math.max(1, a.adds), text: `${a.name} ${a.adds}  ` }] }))} /></li>}
-      {list.map((a) => <Row key={a.id} a={a} props={props} busy={busy} />)}
+      {grouped ? groups.map((g) => {
+        const i = list.indexOf(g.list[0]!)
+        const x = ways[i] ? across(ways[i]!, marks.at[i]!.y - ABOVE) : null
+        return (
+          <Fragment key={g.said}>
+            <li className="arrivals-at">{x !== null && <i aria-hidden="true" style={{ '--x': `${x}px` } as CSSProperties} />}<b>{capital(g.said)}</b></li>
+            {g.list.map((a) => <Row key={a.id} a={a} props={props} busy={busy} timed={false} />)}
+          </Fragment>
+        )
+      }) : list.map((a) => <Row key={a.id} a={a} props={props} busy={busy} timed />)}
     </ul>
   )
 }
@@ -118,13 +152,11 @@ export function NewsPage(props: Props) {
   const top = hardest(list)
   const fewer = list.length > STRUCK + 1 ? list.slice(0, STRUCK) : list
   const rest = list.slice(fewer.length)
-  const [came, grew] = [list.filter((a) => !a.grew).length, list.filter((a) => a.grew).length]
-  const what = [came && `${plural(came, 'new thing')} ${came === 1 ? 'loads' : 'load'}`, grew && `${came ? '' : `${plural(grew, 'thing')} `}${came ? `${grew} ` : ''}grew`].filter(Boolean).join(' and ')
   return (
     <main className="news scroll">
-      <header>
-        <h1>{what} {data.first ? 'since a week ago' : `since ${moment(data.since)}`}</h1>
-        <p className="lead">{top.adds > 0 ? <>They add up to <b className="came">{k(top.adds)} tokens</b> at every start of {names.get(top.id)}{top.of > 1 ? `, the most of the ${projects.filter((p) => list.some((a) => a.where.some((w) => w[0] === p.id))).length} projects they reached` : ''}.</> : 'Their size is not in the logs.'} What you do not want there goes with one press, and waits for Apply.</p>
+      <header className="arrivals-head">
+        <h1>{told(list)} {data.first ? 'since a week ago' : `since ${moment(data.since)}`}</h1>
+        <p className="lead">{top.adds > 0 ? <>They add up to <b className="came">{k(top.adds)} tokens</b> at every start of {names.get(top.id)}{top.of > 1 ? `, the most of the ${projects.filter((p) => list.some((a) => a.where.some((w) => w[0] === p.id))).length} projects they reached` : ''}.</> : 'Their size is not in the logs.'} Switch off what you do not want. Nothing changes until you press Apply.</p>
         <div className="news-acts">
           <Button variant="primary" icon="check" disabled={busy} onClick={() => mark(data.at, data.since)}>I have seen it</Button>
           <Button icon="timeline" onClick={toTimeline}>Day by day</Button>
@@ -134,7 +166,7 @@ export function NewsPage(props: Props) {
       {rest.length > 0 && (
         <section className="news-rest">
           <h2>And {rest.length} that weigh less</h2>
-          <Diff most={12} label="More that is new" rows={rest.map((a) => ({ kind: 'new' as const, size: a.adds > 0 && k(a.adds), text: <><span className={`kind-mark ${kindOf(a.kind).family}`}><Icon name={iconOf(a.kind)} size={15} /></span><button type="button" onClick={() => props.open(a.target)}>{a.name}</button><small>{a.grew ? 'grew' : 'new'} in {a.where.length === 1 ? names.get(a.where[0]![0]) : plural(a.where.length, 'project')}, {moment(a.at)}</small></>, side: a.grew ? null : <Turn a={a} props={props} /> }))} />
+          <Diff most={12} label="More that is new" rows={rest.map((a) => ({ kind: 'new' as const, size: a.adds > 0 && k(a.adds), side: a.grew ? <Button onClick={() => props.open(a.target)}>Open</Button> : <Turn a={a} props={props} />, text: <><span className={`kind-mark ${kindOf(a.kind).family}`}><Icon name={iconOf(a.kind)} size={15} /></span><button type="button" onClick={() => props.open(a.target)}>{a.name}</button><small>{a.grew ? 'grew' : 'new'} in {a.where.length === 1 ? names.get(a.where[0]![0]) : plural(a.where.length, 'project')}, {moment(a.at)}</small></> }))} />
         </section>
       )}
     </main>
@@ -142,19 +174,18 @@ export function NewsPage(props: Props) {
 }
 function Turn({ a, props }: { a: Arrival; props: ScreenProps }) {
   const info = useMemo(() => known(props.projects), [props.projects])
-  const { why, act } = turnOf(a.parts[0]!, true, false, { ...props, ids: a.where.map((w) => w[0]), info })
-  return act ?? <small>{why}</small>
+  const { why, act } = turnOf(a.parts[0]!, true, false, { ...props, ids: a.where.map((w) => w[0]), info, plain: true })
+  return act ?? <small>{capital(why)}</small>
 }
 
-/** The same in one line, below any other page. It stays until it was seen, or is put off until more comes. */
-export function NewsBar({ list, show, seen, later }: { list: readonly Arrival[]; show: () => void; seen: () => void; later: () => void }) {
+/** The same in one line, below any other page. It stays until it was seen there, or is put off until more comes. */
+export function NewsBar({ list, show, later }: { list: readonly Arrival[]; show: () => void; later: () => void }) {
   const top = hardest(list)
   const named = list.slice(0, 2).map((a) => a.name).join(', ')
   return (
     <div className="waiting fresh" role="status">
-      <p><b>{plural(list.length, 'new thing')} {list.length === 1 ? 'loads' : 'load'} since you last looked</b><span>{named}{list.length > 2 ? ` and ${list.length - 2} more` : ''}{top.adds > 0 ? `, up to ${k(top.adds)} tokens at every start` : ''}.</span></p>
+      <p><b>{told(list)} since you last looked</b><span>{named}{list.length > 2 ? ` and ${list.length - 2} more` : ''}{top.adds > 0 ? `, up to ${k(top.adds)} tokens at every start` : ''}.</span></p>
       <Button onClick={show}>Show</Button>
-      <Button variant="bare" onClick={seen}>I have seen it</Button>
       <Button variant="bare" icon="close" label="Not now" onClick={later} />
     </div>
   )

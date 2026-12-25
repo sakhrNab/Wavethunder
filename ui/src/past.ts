@@ -8,7 +8,7 @@ export interface PastDay {
   day: number
   /** The last usual start of that day. */
   size: number
-  /** Everything that loaded, with its weight then. */
+  /** Everything that loaded, with its weight in the last session of that day that shows it. */
   on: ReadonlyMap<number, number>
 }
 
@@ -23,7 +23,7 @@ export function pastDays(past: Past, known: (thing: number) => number): PastDay[
     if (size <= usual || !sizes.has(day)) sizes.set(day, size)
     const mine = weights.get(day) ?? new Map<number, number>()
     weights.set(day, mine)
-    for (const [t, n] of on) if (n !== null) mine.set(t, Math.max(mine.get(t) ?? 0, n))
+    for (const [t, n] of on) if (n !== null) mine.set(t, n)
   }
   const last = new Map<number, number>()
   return daysOf(lane).map((d) => {

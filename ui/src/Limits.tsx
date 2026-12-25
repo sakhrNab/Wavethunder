@@ -12,7 +12,7 @@ import { Reading } from './ui/reading'
 import { Wall } from './ui/wall'
 import './limits.css'
 
-const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
 /** Claude Code stops a little before or after the line, so only what is clearly beyond counts. */
 const LOOSE = 5000

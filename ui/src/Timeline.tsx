@@ -16,7 +16,7 @@ import './timeline.css'
 const DAY = 86_400
 const now = Date.now() / 1000
 const today = dayOf(now)
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
+const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })
 const day = (t: number) => new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' })
 const dayName = (t: number) => (t === today ? 'Today' : t === dayOf(today - DAY / 2) ? 'Yesterday' : new Date(t * 1000).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))
 

@@ -5,7 +5,7 @@ import { ThingDiff, TurnAll, known, parted } from './Changes'
 import { useTimeline } from './api'
 import { type Session, plural } from './model'
 
-const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
 export function Against({ s, props, most = 14 }: { s: Session; props: ScreenProps; most?: number }) {
   const { project, projects, version, open } = props
