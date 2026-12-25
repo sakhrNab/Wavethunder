@@ -84,12 +84,12 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .message p { max-width: min(44ch, 470px); font-size: 17px; color: var(--soft); }
 .message .wt-button { justify-self: start; margin-top: 6px; }
 
-/* In the Mac app the three window buttons stand in the side, and the name beside them. */
+/* In the Mac app the three window buttons stand in the side. The bolt and the bell fit beside them, the name does not. */
 .desktop, .desktop body { overflow: hidden; overscroll-behavior: none; }
 .mac:not(.full) .side { padding-top: 18px; } .mac:not(.full) .brand { padding-left: 72px; }
-@media (max-width: 1279px) { .mac:not(.full) .brand .wt-icon { display: none; } }
+.mac:not(.full) .brand > span { display: none; }
 
-@media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .editions-panel { left: -92px; } }
+@media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .brand { gap: 6px; padding-left: 2px; font-size: 15px; } .editions-panel { left: -92px; } }
 @media (max-height: 838px) { .place { height: 33px; } }
 @media (max-height: 795px) { .place { height: 30px; } }
 @media (max-height: 756px) { .place { height: 28px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }

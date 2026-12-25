@@ -21,7 +21,7 @@ const GROUND = SKY - 20
 const SLIM = 0.4
 const ORDER: Family[] = ['hooks', 'rules', 'skills', 'tools', 'core']
 const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
-export const longDay = (t: number) => new Date(t * 1000).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' })
+export const longDay = (t: number) => new Date(t * 1000).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/ (\d+)$/, '\u00a0$1')
 
 /** What each family weighed on a day. The rest of the start is Claude Code itself and the first message. */
 function weigh(d: PastDay, things: readonly Seen[]): Record<Family, number> {

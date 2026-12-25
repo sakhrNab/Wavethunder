@@ -32,6 +32,7 @@
 /* The bell with its number, and the line below the other pages. */
 .bell { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: -4px 0 -4px auto; padding: 0 8px; font: inherit; font-size: 13px; color: var(--soft); background: none; border: 0; border-radius: 9px; cursor: pointer; }
 .brand .bell .wt-icon { color: inherit; }
+@media (max-width: 1279px) { .bell { gap: 4px; padding: 0 6px; } }
 .bell b { min-width: 14px; font-weight: 720; text-align: center; font-variant-numeric: tabular-nums; }
 .bell.rings { color: var(--new); background: var(--new-ground); }
 .bell:hover { color: var(--text); background: var(--raised); } .bell.rings:hover { background: var(--new-mark); }

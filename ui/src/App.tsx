@@ -258,8 +258,8 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   return (
     <GroundProvider value={aloneGround}>
       <nav className="side" aria-label="Places">
-        <p className="brand"><Icon name="bolt" size={20} />Wavethunder
-          <button type="button" className={`bell${arrived.length ? ' rings' : ''}`} aria-current={page === 'news' ? 'page' : undefined} aria-label={arrived.length ? `New: ${plural(arrived.length, 'thing')} since you last looked` : 'Nothing new'} data-tip={arrived.length ? 'What is new' : 'Nothing new'} onClick={() => open('news')}><Icon name="news" size={18} />{arrived.length > 0 && <b>{arrived.length}</b>}</button>
+        <p className="brand"><Icon name="bolt" size={20} /><span>Wavethunder</span>
+          <button type="button" className={`bell${arrived.length ? ' rings' : ''}`} aria-current={page === 'news' ? 'page' : undefined} aria-label={arrived.length ? `New: ${plural(arrived.length, 'thing')} since you last looked` : 'Nothing new'} data-tip={arrived.length ? 'What is new' : 'Nothing new'} onClick={() => open('news')}><Icon name="news" size={18} />{arrived.length > 0 && <b>{arrived.length > 99 ? '99+' : arrived.length}</b>}</button>
         </p>
         <div className="side-who">
           <Picker label="Project" value={project.id} under={after === nextStart(project) ? `${after} at the next start` : `${nextStart(project)}, ${after} after Apply`} onChange={select} options={projects.map((p) => ({ value: p.id, label: names.get(p.id)!, note: p.path, value2: nextStart(p) }))} />
