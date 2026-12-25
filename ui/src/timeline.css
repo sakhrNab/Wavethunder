@@ -1,5 +1,5 @@
 .timeline { display: flex; flex-direction: column; }
-.timeline > header { padding: 24px 32px 16px; border-bottom: 1px solid var(--line-strong); }
+.timeline > header, .day > header { padding: 24px 32px 16px; border-bottom: 1px solid var(--line-strong); }
 .timeline .lead { margin-top: 6px; }
 .time-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
 .time-tools .wt-picker { min-width: 190px; }
@@ -71,4 +71,4 @@
 .now-cell small { font-size: 13px; line-height: 1.15; }
 .now-cell small.yours, .yours { color: var(--accent); }
 .lane.global b { font-weight: 760; }
-@media (max-width: 1279px) { .timeline > header { padding-inline: 22px; } .stop { grid-template-columns: 112px 84px minmax(0, 1fr); padding-left: 22px; } .stop-what { padding-right: 22px; } .river footer { padding-left: 232px; } .lane-list { padding-inline: 22px; } .lane { grid-template-columns: 190px minmax(0, 1fr) 90px; column-gap: 20px; } }
+@media (max-width: 1279px) { .timeline > header, .day > header { padding-inline: 22px; } .stop { grid-template-columns: 112px 84px minmax(0, 1fr); padding-left: 22px; } .stop-what { padding-right: 22px; } .river footer { padding-left: 232px; } .lane-list { padding-inline: 22px; } .lane { grid-template-columns: 190px minmax(0, 1fr) 90px; column-gap: 20px; } }

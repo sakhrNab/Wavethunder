@@ -24,6 +24,9 @@ const PATHS = {
   limit: 'M19 4v16M4 7h11M4 12h8M4 17h11',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   board: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z',
+  news: 'M18 9a6 6 0 1 0-12 0c0 6-2.500 7-2.500 7h17S18 15 18 9M10 20a2.300 2.300 0 0 0 4 0',
+  advice: 'M9 18h6M10 21h4M12 3a6.500 6.500 0 0 0-3.800 11.800c.6.5.8 1 .8 1.700h6c0-.7.2-1.200.8-1.700A6.500 6.500 0 0 0 12 3z',
+  left: 'M15 6l-6 6 6 6',
   timeline: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
 } as const
 export type IconName = keyof typeof PATHS

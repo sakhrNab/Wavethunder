@@ -4,7 +4,7 @@
 //! every applied change with its value or text before and after. Claude Code's files stay the truth for what
 //! is switched on now, so they are read each time and never copied in here.
 
-use crate::{controls::{Control, Old, Ref, State}, own::{Own, Pick}};
+use crate::{advice::{Act, Advice, Tip, Tool}, controls::{Control, Old, Ref, State}, own::{Own, Pick}};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path, time::Duration};
@@ -170,6 +170,39 @@ CREATE TABLE own_picks (
   chosen_at INTEGER NOT NULL DEFAULT (unixepoch()),
   PRIMARY KEY (own_id, resource_id)
 ) STRICT, WITHOUT ROWID;
+", "
+ALTER TABLE session_things ADD COLUMN tokens INTEGER;   -- what it weighed at that start
+-- 0: its log was read before weights were kept, so it is read once more while it is still there
+ALTER TABLE sessions ADD COLUMN weighed INTEGER NOT NULL DEFAULT 0 CHECK (weighed IN (0, 1));
+
+CREATE TABLE looked (                    -- one row, once the person confirmed what was new
+  one INTEGER PRIMARY KEY CHECK (one = 1),
+  at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE advices (                   -- one answer of Claude or Codex
+  id INTEGER PRIMARY KEY,
+  setup_id INTEGER NOT NULL REFERENCES setups(id) ON DELETE CASCADE,  -- the project, or '' for all of them at once
+  tool TEXT NOT NULL CHECK (tool IN ('claude','codex')),
+  model TEXT,
+  made_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  summary TEXT NOT NULL,
+  tokens_in INTEGER NOT NULL,
+  tokens_out INTEGER NOT NULL
+) STRICT;
+CREATE TABLE advice_items (
+  id INTEGER PRIMARY KEY,                -- in the order of the answer
+  advice_id INTEGER NOT NULL REFERENCES advices(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id),
+  act TEXT NOT NULL CHECK (act IN ('off','name','manual','shorten')),
+  why TEXT NOT NULL,
+  UNIQUE (advice_id, resource_id)
+) STRICT;
+CREATE TABLE advice_keeps (              -- the projects that need it, when it is about all of them
+  item_id INTEGER NOT NULL REFERENCES advice_items(id) ON DELETE CASCADE,
+  setup_id INTEGER NOT NULL REFERENCES setups(id) ON DELETE CASCADE,
+  PRIMARY KEY (item_id, setup_id)
+) STRICT, WITHOUT ROWID;
 "];
 
 pub struct Store {
@@ -247,7 +280,19 @@ pub struct Session {
     pub file_modified: i64,
     #[serde(skip)]
     pub listed: i64,
+    /// Whether the weights of what it loaded were kept.
+    #[serde(skip)]
+    pub weighed: bool,
 }
+
+impl Session {
+    pub fn begun(&self) -> i64 {
+        self.started_at.unwrap_or(self.file_modified)
+    }
+}
+
+/// What one session loaded: places in the list of things, each with its tokens where they are known.
+pub type Weighed = Vec<(i64, Option<i64>)>;
 
 type Res<T> = Result<T, String>;
 fn say(e: rusqlite::Error) -> String {
@@ -523,24 +568,30 @@ impl Store {
     }
 
     pub fn session(&self, id: &str) -> Res<Option<Session>> {
-        self.db.query_row("SELECT id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at FROM sessions WHERE id = ?1", [id], get_session).optional().map_err(say)
+        self.db.query_row(&format!("SELECT {SESSION} FROM sessions WHERE id = ?1"), [id], get_session).optional().map_err(say)
+    }
+
+    /// The sessions of one setup that list what they loaded, also those whose log Claude Code deleted since.
+    pub fn listed(&self, setup: &str, since: i64) -> Res<Vec<Session>> {
+        let mut q = self.db.prepare_cached(&format!("SELECT {SESSION} FROM sessions WHERE setup_id = (SELECT id FROM setups WHERE path = ?1) AND listed = 1 AND coalesce(started_at, file_modified) >= ?2")).map_err(say)?;
+        q.query_map(params![setup, since], get_session).and_then(Iterator::collect).map_err(say)
     }
 
     /// Saves measured sessions, each with the things it loaded when those were read.
-    pub fn save_sessions(&mut self, setup: &str, list: &[(Session, Vec<Thing>)]) -> Res<()> {
+    pub fn save_sessions(&mut self, setup: &str, list: &[(Session, Vec<(Thing, i64)>)]) -> Res<()> {
         let tx = self.db.transaction().map_err(say)?;
         let s = setup_id(&tx, setup)?;
         for (x, things) in list {
             tx.execute(
-                "INSERT INTO sessions (id, setup_id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO sessions (id, setup_id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at, weighed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (id) DO UPDATE SET setup_id = excluded.setup_id, start_tokens = excluded.start_tokens, claude_version = excluded.claude_version,
-                   file_bytes = excluded.file_bytes, file_modified = excluded.file_modified, listed = excluded.listed, started_at = excluded.started_at",
-                params![x.id, s, x.start_tokens, x.claude_version, x.file_bytes, x.file_modified, x.listed, x.started_at],
+                   file_bytes = excluded.file_bytes, file_modified = excluded.file_modified, listed = excluded.listed, started_at = excluded.started_at, weighed = excluded.weighed",
+                params![x.id, s, x.start_tokens, x.claude_version, x.file_bytes, x.file_modified, x.listed, x.started_at, x.weighed],
             )
             .map_err(say)?;
-            for t in things {
+            for (t, tokens) in things {
                 tx.prepare_cached("INSERT INTO things (item, kind, name) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING").and_then(|mut q| q.execute([&t.item, &t.kind, &t.name])).map_err(say)?;
-                tx.prepare_cached("INSERT INTO session_things SELECT ?1, id FROM things WHERE item = ?2 ON CONFLICT DO NOTHING").and_then(|mut q| q.execute([&x.id, &t.item])).map_err(say)?;
+                tx.prepare_cached("INSERT INTO session_things (session_id, thing_id, tokens) SELECT ?1, id, ?3 FROM things WHERE item = ?2 ON CONFLICT DO UPDATE SET tokens = excluded.tokens").and_then(|mut q| q.execute(params![x.id, t.item, tokens])).map_err(say)?;
             }
         }
         tx.commit().map_err(say)
@@ -551,11 +602,63 @@ impl Store {
         q.query_map([], |r| Ok((r.get(0)?, Thing { item: r.get(1)?, kind: r.get(2)?, name: r.get(3)? }))).and_then(Iterator::collect).map_err(say)
     }
 
-    pub fn session_things(&self, session: &str) -> Res<Vec<i64>> {
-        let mut q = self.db.prepare_cached("SELECT thing_id FROM session_things WHERE session_id = ?1").map_err(say)?;
-        q.query_map([session], |r| r.get(0)).and_then(Iterator::collect).map_err(say)
+    pub fn session_things(&self, session: &str) -> Res<Weighed> {
+        let mut q = self.db.prepare_cached("SELECT thing_id, tokens FROM session_things WHERE session_id = ?1").map_err(say)?;
+        q.query_map([session], |r| Ok((r.get(0)?, r.get(1)?))).and_then(Iterator::collect).map_err(say)
+    }
+
+    /// Up to when the person has seen what is new. `None` before the first time.
+    pub fn looked(&self) -> Res<Option<i64>> {
+        self.db.query_row("SELECT at FROM looked", [], |r| r.get(0)).optional().map_err(say)
+    }
+
+    pub fn look(&self, at: i64) -> Res<()> {
+        self.db.execute("INSERT INTO looked (one, at) VALUES (1, ?1) ON CONFLICT DO UPDATE SET at = excluded.at", [at]).map_err(say).map(|_| ())
+    }
+
+    /// Keeps an answer. Only the newest one of a setup is ever shown, so the one before it goes.
+    pub fn save_advice(&mut self, setup: &str, a: &Advice) -> Res<()> {
+        let tx = self.db.transaction().map_err(say)?;
+        let s = setup_id(&tx, setup)?;
+        tx.execute("DELETE FROM advices WHERE setup_id = ?1", [s]).map_err(say)?;
+        tx.execute("INSERT INTO advices (setup_id, tool, model, made_at, summary, tokens_in, tokens_out) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![s, a.tool.as_str(), a.model, a.made_at, a.summary, a.tokens_in, a.tokens_out]).map_err(say)?;
+        let id = tx.last_insert_rowid();
+        for t in &a.tips {
+            let r = resource_id(&tx, &t.what)?;
+            tx.execute("INSERT INTO advice_items (advice_id, resource_id, act, why) VALUES (?1, ?2, ?3, ?4)", params![id, r, t.act.as_str(), t.why]).map_err(say)?;
+            let item = tx.last_insert_rowid();
+            for k in &t.keep {
+                let k = setup_id(&tx, k)?;
+                tx.execute("INSERT INTO advice_keeps (item_id, setup_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING", [item, k]).map_err(say)?;
+            }
+        }
+        tx.commit().map_err(say)
+    }
+
+    pub fn advice(&self, setup: &str) -> Res<Option<Advice>> {
+        let head = self.db.query_row("SELECT a.id, a.tool, a.model, a.made_at, a.summary, a.tokens_in, a.tokens_out FROM advices a JOIN setups s ON s.id = a.setup_id WHERE s.path = ?1", [setup], |r| {
+            let tool: String = r.get(1)?;
+            Ok((r.get::<_, i64>(0)?, Advice { tool: Tool::parse(&tool).ok_or(rusqlite::Error::InvalidQuery)?, model: r.get(2)?, made_at: r.get(3)?, summary: r.get(4)?, tokens_in: r.get(5)?, tokens_out: r.get(6)?, tips: Vec::new() }))
+        });
+        let Some((id, mut advice)) = head.optional().map_err(say)? else { return Ok(None) };
+        let mut q = self.db.prepare("SELECT i.id, r.control, r.key, i.act, i.why FROM advice_items i JOIN resources r ON r.id = i.resource_id WHERE i.advice_id = ?1 ORDER BY i.id").map_err(say)?;
+        let rows: Vec<(i64, Tip)> = q
+            .query_map([id], |r| {
+                let act: String = r.get(3)?;
+                Ok((r.get(0)?, Tip { what: get_ref(r, 1)?, act: Act::parse(&act).ok_or(rusqlite::Error::InvalidQuery)?, why: r.get(4)?, keep: Vec::new() }))
+            })
+            .and_then(Iterator::collect)
+            .map_err(say)?;
+        let mut keeps = self.db.prepare("SELECT s.path FROM advice_keeps k JOIN setups s ON s.id = k.setup_id WHERE k.item_id = ?1 ORDER BY s.path").map_err(say)?;
+        for (item, mut tip) in rows {
+            tip.keep = keeps.query_map([item], |r| r.get(0)).and_then(Iterator::collect).map_err(say)?;
+            advice.tips.push(tip);
+        }
+        Ok(Some(advice))
     }
 }
+
+const SESSION: &str = "id, start_tokens, claude_version, file_bytes, file_modified, listed, started_at, weighed";
 
 fn setup_id(tx: &Transaction, path: &str) -> Res<i64> {
     tx.execute("INSERT INTO setups (path) VALUES (?1) ON CONFLICT DO NOTHING", [path]).map_err(say)?;
@@ -591,7 +694,7 @@ fn get_state(r: &rusqlite::Row, at: usize) -> rusqlite::Result<State> {
 }
 
 fn get_session(r: &rusqlite::Row) -> rusqlite::Result<Session> {
-    Ok(Session { id: r.get(0)?, start_tokens: r.get(1)?, claude_version: r.get(2)?, file_bytes: r.get(3)?, file_modified: r.get(4)?, listed: r.get(5)?, started_at: r.get(6)? })
+    Ok(Session { id: r.get(0)?, start_tokens: r.get(1)?, claude_version: r.get(2)?, file_bytes: r.get(3)?, file_modified: r.get(4)?, listed: r.get(5)?, started_at: r.get(6)?, weighed: r.get(7)? })
 }
 
 #[cfg(test)]
@@ -667,6 +770,19 @@ mod tests {
         s.settle(id, &[]).unwrap();
         s.close(2).unwrap();
         assert_eq!((s.versions().unwrap().len(), s.place().unwrap().here), (1, 1));
+    }
+
+    #[test]
+    fn the_newest_answer_replaces_the_one_before_and_keeps_its_order() {
+        let mut s = Store::in_memory().unwrap();
+        let tip = |key: &str, act, keep: &[&str]| Tip { what: Ref::new(Control::Skill, key), act, why: "Because.".into(), keep: keep.iter().map(|x| (*x).to_string()).collect() };
+        let advice = |tips| Advice { tool: Tool::Claude, model: Some("m".into()), made_at: 5, summary: "Less.".into(), tokens_in: 7, tokens_out: 3, tips };
+        s.save_advice("", &advice(vec![tip("old", Act::Off, &[])])).unwrap();
+        s.save_advice("", &advice(vec![tip("z", Act::Off, &["/b", "/a"]), tip("a", Act::Name, &[])])).unwrap();
+        let got = s.advice("").unwrap().unwrap();
+        assert_eq!(got.tips.iter().map(|t| (t.what.key.as_str(), t.act, t.keep.clone())).collect::<Vec<_>>(), [("z", Act::Off, vec!["/a".to_string(), "/b".into()]), ("a", Act::Name, vec![])]);
+        assert!(s.advice("/a").unwrap().is_none(), "a project that is only named has no answer of its own");
+        assert_eq!((s.looked().unwrap(), s.look(9).and_then(|()| s.look(12)).and_then(|()| s.looked()).unwrap()), (None, Some(12)));
     }
 
     #[test]

@@ -1,0 +1,11 @@
+.river-lying { position: relative; cursor: ew-resize; touch-action: none; user-select: none; }
+.river-lying svg { display: block; }
+.river-lying circle { fill: #0d2028; stroke: var(--text); stroke-width: 2; }
+.river-lying text { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; fill: var(--text); } .river-lying text.dark { fill: #0d2028; }
+.river-date { position: absolute; top: 3px; transform: translateX(-50%); font-size: 13px; font-style: normal; white-space: nowrap; color: var(--soft); pointer-events: none; }
+.river-hand { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+.river-hand b { position: absolute; top: 0; left: 0; transform: translateX(-50%); padding: 2px 11px; border-radius: 12px; font-size: 14px; font-weight: 720; line-height: 20px; white-space: nowrap; color: var(--on-accent); background: var(--accent); }
+.river-hand::before { content: ''; position: absolute; left: -1.5px; top: 22px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent); }
+.river-hand i { position: absolute; left: -9px; top: 47px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px #0d2028; }
+.river-lying:hover .river-hand b { background: var(--accent-hover); }
+.river-lying:focus-visible { outline: none; } .river-lying:focus-visible .river-hand i { box-shadow: 0 0 0 4px #0d2028, 0 0 0 7px var(--focus); }

@@ -12,7 +12,7 @@ import './one.css'
 /** The time alone where it was today, so a name stays short. */
 const when = (t: number) => {
   const [d, today] = [new Date(t * 1000), new Date()]
-  return d.toLocaleString('en', { ...(d.toDateString() === today.toDateString() ? {} : { day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleString('en', { ...(d.toDateString() === today.toDateString() ? {} : { day: 'numeric', month: 'short' }), hour: 'numeric', minute: '2-digit' })
 }
 const kept = (): { project: string; session: string } | null => { try { return JSON.parse(sessionStorage.getItem('wt-one') ?? 'null') } catch { return null } }
 

@@ -503,7 +503,7 @@ export function refName(r: Ref): string {
   if (r.control === 'plugin') return `${r.key.split('@')[0]} plugin`
   if (r.control === 'limit') return LIMITS[r.key]?.name ?? r.key
   if (r.control === 'instructions') return r.key.split('/').slice(-2).join('/')
-  return r.key.replace(/^claude\.ai /, '')
+  return r.key.replace(/^claude\.ai /, '').replace(/ MCP$/, '')
 }
 const STATE_LABEL: Record<Named, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off', other: 'Set by hand' }
 /** A state in words. A limit without one is left to Claude Code. */

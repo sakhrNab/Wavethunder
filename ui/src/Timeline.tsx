@@ -2,6 +2,7 @@
  *  Every stop on it is a day on which something changed, with the red and green lines open and a way back for each. */
 import { type ReactNode, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
+import { DayView } from './Day'
 import { type Known, NowSwitch, ThingDiff, TurnAll, VersionDiff, draftRows, known, loadedBefore, parted, useGround } from './Changes'
 import { useTimeline } from './api'
 import { switchesOf } from './kinds'
@@ -15,7 +16,7 @@ import './timeline.css'
 const DAY = 86_400
 const now = Date.now() / 1000
 const today = dayOf(now)
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
+const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })
 const day = (t: number) => new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' })
 const dayName = (t: number) => (t === today ? 'Today' : t === dayOf(today - DAY / 2) ? 'Yesterday' : new Date(t * 1000).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))
 
@@ -39,9 +40,9 @@ const COOL = ['#fff6c4', '#c3dadd', '#8fb2bc', '#6b919e', '#527583', '#40616e']
 const glow = (i: number) => COOL[Math.min(i, COOL.length - 1)]!
 const WIDEST = 40
 
-interface StopProps { name: string; i: number; size: number | null; before: number | null; top: number; node?: 'mine' | 'here' | 'first' | undefined; children: ReactNode }
+interface StopProps { name: string; /** Opens this day. */ go?: (() => void) | undefined; i: number; size: number | null; before: number | null; top: number; node?: 'mine' | 'here' | 'first' | undefined; children: ReactNode }
 /** One stop: the date and its size, the line with its step, and what changed. */
-function StopRow({ name, i, size, before, top, node, children }: StopProps) {
+function StopRow({ name, go, i, size, before, top, node, children }: StopProps) {
   const wide = (n: number | null) => (n === null ? 0 : Math.max(4, (n / top) * WIDEST))
   // Before the first day known there is only a thread: nothing is known, but the line goes on.
   const [a, b] = [wide(size ?? before), before === null ? 3 : wide(before)]
@@ -49,7 +50,7 @@ function StopRow({ name, i, size, before, top, node, children }: StopProps) {
   return (
     <li className={`stop${before === null ? ' oldest' : ''}`} style={{ '--glow': glow(i), '--cool': glow(i + 1) } as React.CSSProperties}>
       <div className="stop-when">
-        <b>{name}</b>
+        {go ? <button type="button" title="Go back to this day" onClick={go}>{name}</button> : <b>{name}</b>}
         {size !== null && <strong>{k(size)}</strong>}
         {Math.abs(grew) >= 100 && <em>{grew > 0 ? '+' : '−'} {k(Math.abs(grew))}</em>}
       </div>
@@ -81,7 +82,7 @@ function Block({ title, note, acts, open, toggle, dim, children }: { title: Reac
 const FEW = 6
 interface Came { came: number[]; gone: number[] }
 
-type View = 'story' | 'lanes'
+type View = 'story' | 'day' | 'lanes'
 interface Props extends ScreenProps { busy: boolean; way: (v: Version) => { label: string; go: () => void }; goTo: (v: number) => void }
 export function TimelinePage(props: Props) {
   const { project, projects, names, drafts, setDrafts, select, open, versions, here, version, busy, way, goTo, everywhere } = props
@@ -93,6 +94,8 @@ export function TimelinePage(props: Props) {
   const [family, setFamily] = useState<Family | 'all'>('all')
   const [chosen, setChosen] = useState('')
   const [back, setBack] = useState(30)
+  /** The day a person stands on in the view of one day. */
+  const [stood, setStood] = useState<{ of: string; day: number } | null>(null)
   /** Opened or closed by hand. The newest versions are open by themselves. */
   const [shown, setShown] = useState<Record<string, boolean>>({})
   const from = dayOf(today - (back - 1.5) * DAY)
@@ -194,7 +197,7 @@ export function TimelinePage(props: Props) {
     const own = mine.filter((v) => dayOf(v.at) === s.day)
     const kept = s.first ? { came: s.came, gone: [] } : s
     return [
-      <StopRow key={s.day} name={dayName(s.day)} i={i} size={s.size} before={s.before} top={top} node={nodeOf(s.day) ?? (s.first ? 'first' : undefined)}>
+      <StopRow key={s.day} name={dayName(s.day)} go={s.size === null ? undefined : () => { setStood({ of: project.id, day: s.day }); setView('day') }} i={i} size={s.size} before={s.before} top={top} node={nodeOf(s.day) ?? (s.first ? 'first' : undefined)}>
         {versionsOf(s.day, own)}
         {before(s.day)}
         {s.first && kept.came.length > 0 && <Block title={`First session known here, ${family === 'all' ? plural(kept.came.length, 'thing') : `${kept.came.length} ${word}`} loaded`} note="The switches show how they are set now">{lines(kept, [project.id], FEW, true)}</Block>}
@@ -290,13 +293,18 @@ export function TimelinePage(props: Props) {
     : `${k(Math.min(Math.abs(named), Math.abs(jump)))} of it are things that came and went.${Math.abs(jump) - Math.abs(named) > 500 ? ` The rest is ${rest}.` : ''}`
 
   const river = whose === 'one' ? oneLine : everyLine
+  const views = <Segmented label="Look at" value={view} options={[{ value: 'story', label: 'What changed' }, { value: 'day', label: 'One day' }, { value: 'lanes', label: 'When it was on' }]} onChange={setView} />
+  if (data && view === 'day') {
+    const rich = lanes.filter((l) => l.id !== project.id && l.days.length > 1).map((l) => ({ id: l.id, days: l.days.length })).sort((a, b) => b.days - a.days).slice(0, 5)
+    return <main className="timeline"><DayView key={project.id} {...props} views={views} things={things} info={info} day={stood?.of === project.id ? stood.day : null} setDay={(d) => setStood({ of: project.id, day: d })} look={look} rich={rich} /></main>
+  }
   return (
     <main className="timeline">
       <header>
         <h1>{headline}</h1>
         {data ? <p className="lead">{lead}</p> : <Reading what="Reading what your sessions loaded." load={load} />}
         {data && <div className="time-tools">
-          <Segmented label="Look at" value={view} options={[{ value: 'story', label: 'What changed' }, { value: 'lanes', label: 'When it was on' }]} onChange={setView} />
+          {views}
           <span className="push" />
           {view === 'story' ? <Segmented label="Whose" value={whose} options={[{ value: 'one', label: 'This project' }, { value: 'every', label: 'Every project' }]} onChange={setWhose} />
             : <Picker label="Item" value={thing?.item ?? ''} onChange={setChosen} options={[{ value: '', label: `Everything in ${name}` }, ...order.map((i) => ({ value: things[i]!.item, label: label(things[i]!), note: things[i]!.kind === 'mcp' ? 'MCP server' : things[i]!.kind === 'agent' ? 'subagent' : things[i]!.kind, value2: plural(count.get(i)!, 'project') }))]} />}

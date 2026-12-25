@@ -19,6 +19,9 @@ the grey one cannot.
 | Sessions | Does the start grow? | Start size of each session, on a scale the normal ones share |
 | All projects | Where do projects differ, and where is the weight? | A board of lights, brighter is heavier, dark is off |
 | Limits | When is it too much, and who decides that? | Every past session as a bar, and one line to drag to where it should be compacted |
+| Advice | What does this project not need, and why? | The whole start coming down at the left, thinner after every line, to what would be left |
+| New | What started loading since I last looked? | The bolt coming down with a knot for every moment something came, and a branch for every new thing, as thick as what it adds |
+| Timeline, one day | How was it on that day, and how do I get back there? | The river lying down with a handle, brighter where a day was heavier, and the bolt of that day falling out of it, with the newest day as a dashed outline |
 | Timeline | What changed, when, and how do I turn it back? | One line from now into the past, as thick as the start was large. Every stop is a day with its plus and minus lines open |
 
 References for the shapes: photographs of forked lightning with the arithmetic of a flow diagram (Overview), a
@@ -68,6 +71,15 @@ mail program (kinds), city lights at night (board), a river seen from above with
     cannot bring back has no switch, and says why.
 17. **A limit is set against what really happened.** Each one stands beside what past sessions did, and says in words whose
     it is where it is not Claude Code's own. The headline and the count follow the line while it is dragged; the axis never moves. A number is only offered where Claude Code takes it.
+18. **News is quiet.** One bell with one number, one line at the foot of the other pages, nothing that covers work. It goes
+    when the person says so, and can be brought back. The page, the bell and the icon in the Dock say the same number.
+19. **Advice is a suggestion from outside.** What is sent, to whom and what it costs is shown before the button is pressed.
+    The words are the tool's, the numbers are the app's own. Taking it makes choices that wait, like any other.
+20. **A number is one somebody pays.** A size is what one start carries. Over all projects it is the average start, never a
+    sum of all of them, and a thing says what it takes off one start and in how many projects. Bringing back a day says
+    what the next start will weigh, not what that day weighed.
+21. **A button says what it does.** Where a line tells how things are, it is "Switch off" or "Switch on". "Undo" and "Redo"
+    stand where the line tells what was done.
 
 | Where a change appears | Its lines | Its way back |
 |---|---|---|
@@ -78,6 +90,9 @@ mail program (kinds), city lights at night (board), a river seen from above with
 | Text not saved yet | lines with their numbers | Discard |
 | A session, and the Overview | against the session before | Undo or Redo for a line or all |
 | All projects | the light turns red or green | press it again |
+| New | what came or grew, with what it adds | Switch off, then Undo while it waits |
+| One day | two lists: gone since, came since | Switch on or off for a line, or bring back the whole day |
+| Advice | what each piece takes off | Undo for a line or for all of it |
 | Set here, on each kind | in global, here | the switch |
 | Undo, Redo, going back | everything it will change, before it is pressed | the opposite button |
 

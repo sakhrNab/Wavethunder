@@ -38,7 +38,7 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .brand { display: flex; align-items: center; gap: 8px; padding-left: 6px; font-size: 17px; font-weight: 740; }
 .brand .wt-icon { color: var(--accent); }
 .side-places { flex: 1; margin: 0 -14px; padding: 2px 14px; }
-.side-places h2 { padding: 16px 12px 6px; font-size: 13px; font-weight: 600; font-stretch: 100%; color: var(--soft); }
+.side-places h2 { padding: 9px 12px 3px; font-size: 13px; font-weight: 600; font-stretch: 100%; color: var(--soft); }
 .place { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; font: inherit; font-weight: 560; color: var(--soft); text-align: left; background: none; border: 0; border-radius: 9px; cursor: pointer; }
 .place .wt-icon { color: var(--i, var(--soft)); }
 .place span { white-space: nowrap; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -84,13 +84,14 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .message p { max-width: min(44ch, 470px); font-size: 17px; color: var(--soft); }
 .message .wt-button { justify-self: start; margin-top: 6px; }
 
-/* In the Mac app the three window buttons stand in the side, and the name beside them. */
+/* In the Mac app the three window buttons stand in the side. The bolt and the bell fit beside them, the name does not. */
 .desktop, .desktop body { overflow: hidden; overscroll-behavior: none; }
 .mac:not(.full) .side { padding-top: 18px; } .mac:not(.full) .brand { padding-left: 72px; }
-@media (max-width: 1279px) { .mac:not(.full) .brand .wt-icon { display: none; } }
+.mac:not(.full) .brand > span { display: none; }
 
-@media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .editions-panel { left: -92px; } }
-@media (max-height: 820px) { .place { height: 33px; } }
-@media (max-height: 740px) { .place { height: 30px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }
+@media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .brand { gap: 6px; padding-left: 2px; font-size: 15px; } .editions-panel { left: -92px; } }
+@media (max-height: 838px) { .place { height: 33px; } }
+@media (max-height: 795px) { .place { height: 30px; } }
+@media (max-height: 756px) { .place { height: 28px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 .hidden-tab *, .hidden-tab ::before, .hidden-tab ::after { animation-play-state: paused !important; }

@@ -101,6 +101,7 @@ macro_rules! words {
         }
     };
 }
+pub(crate) use words;
 words!(Control, Control::Skill => "skill", Control::Plugin => "plugin", Control::Server => "server", Control::McpJson => "mcpjson",
     Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Limit => "limit");
 

@@ -30,19 +30,23 @@ pub struct Running {
 
 /// Where Claude Code, and the Node.js it may need, get installed. An app that was not started from a terminal is told
 /// of none of these folders.
-fn places(home: &Path) -> Vec<PathBuf> {
-    let usual = [home.join(".local/bin"), home.join(".claude/local"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()];
-    usual.into_iter().chain(env::var_os("PATH").iter().flat_map(env::split_paths)).collect()
+pub(crate) fn places(home: &Path) -> Vec<PathBuf> {
+    let usual = [".local/bin", ".claude/local", ".bun/bin", ".volta/bin", ".npm-global/bin"].map(|d| home.join(d)).into_iter().chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+    // A version manager keeps one folder for each Node.js, the newest is the one in use most likely.
+    let mut nvm: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten().map(|e| e.path().join("bin")).collect();
+    let version = |p: &PathBuf| p.to_string_lossy().split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u64>().ok()).collect::<Vec<_>>();
+    nvm.sort_by_key(|p| std::cmp::Reverse(version(p)));
+    usual.chain(nvm).chain(env::var_os("PATH").iter().flat_map(env::split_paths)).collect()
 }
 
-fn program(places: &[PathBuf]) -> PathBuf {
-    let name = if cfg!(windows) { "claude.exe" } else { "claude" };
-    places.iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| "claude".into())
+pub(crate) fn program(places: &[PathBuf], name: &str) -> PathBuf {
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.into() };
+    places.iter().map(|d| d.join(&file)).find(|p| p.is_file()).unwrap_or_else(|| name.into())
 }
 
 fn ask(home: &Path) -> Option<Value> {
     let places = places(home);
-    let mut child = Command::new(program(&places)).args(["agents", "--json"]).env("HOME", home).env("PATH", env::join_paths(&places).ok()?).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = Command::new(program(&places, "claude")).args(["agents", "--json"]).env("HOME", home).env("PATH", env::join_paths(&places).ok()?).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut out = child.stdout.take()?;
     let (send, got) = mpsc::channel();
     thread::spawn(move || {
@@ -96,8 +100,13 @@ mod tests {
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         let file = home.join(".local/bin").join(if cfg!(windows) { "claude.exe" } else { "claude" });
         std::fs::write(&file, "").unwrap();
-        assert_eq!(program(&places(&home)), file);
-        assert_eq!(program(&[home.join("empty")]), PathBuf::from("claude"));
+        assert_eq!(program(&places(&home), "claude"), file);
+        assert_eq!(program(&[home.join("empty")], "claude"), PathBuf::from("claude"));
+        for v in ["v9.1.0", "v26.12.1", "v26.2.0"] {
+            std::fs::create_dir_all(home.join(".nvm/versions/node").join(v)).unwrap();
+        }
+        let nodes: Vec<_> = places(&home).into_iter().filter_map(|p| Some(p.strip_prefix(home.join(".nvm/versions/node")).ok()?.to_string_lossy().replace('\\', "/"))).collect();
+        assert_eq!(nodes, ["v26.12.1/bin", "v26.2.0/bin", "v9.1.0/bin"]);
         std::fs::remove_dir_all(home).unwrap();
     }
 

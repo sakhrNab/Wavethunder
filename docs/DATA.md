@@ -26,12 +26,28 @@ log is read again only after it changed. The file may be deleted at any time; th
 | `change_files` | that text before and after, whole | change, file |
 | `sessions` | the measured start of one session | setup |
 | `things` | anything a session was seen to load | |
-| `session_things` | this session loaded this thing: what the Timeline draws | session, thing |
+| `session_things` | this session loaded this thing, with its tokens: what the Timeline draws | session, thing |
+| `looked` | the one row that says up to when you have seen what is new | |
+| `advices` | one answer of Claude Code or Codex; the newest per setup is kept | setup |
+| `advice_items` | one piece of it: a thing, what to do and why | advice, resource |
+| `advice_keeps` | a project that needs the thing, where the advice was about all of them | advice item, setup |
 | `own_sessions` | a session with a setup of its own, new or held before | setup |
 | `own_picks` | one switch or limit in which that session differs from its project | own session, resource |
 
 A choice belongs to exactly one setup, so a project's choices cannot reach another project. Each name and folder is stored
 once. Version steps are in `crates/core/src/store.rs`; a shipped step is never edited, the next one is added.
+
+Sessions stay in the database after Claude Code deleted their logs, so days further back than its logs can be shown.
+
+## What is new
+
+A thing is new in a project if a session since you last looked loaded it, one of the last three still does, and none of the
+sessions of the 14 days before did (at least the last five are asked, because scripted sessions load less on purpose). It
+grew if it weighs at least 200 tokens and a tenth more than before. A project that is new itself brings no news. Until you
+say "I have seen it" for the first time, the last seven days count.
+
+Whether anything changed at all is asked every 15 seconds by the screens and every 30 by the desktop app. That look reads
+names, times and sizes of files, not their text, and only what is new after it is read (`crates/core/src/watch.rs`).
 
 ## Versions
 

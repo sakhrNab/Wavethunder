@@ -3,8 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde_json::Value;
-use std::{env, sync::Mutex};
-use tauri::{AppHandle, Manager, State};
+use std::{env, sync::Mutex, thread, time::Duration};
+use tauri::{AppHandle, Manager, RunEvent, State, UserAttentionType, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 use wavethunder_core::api::Api;
 
@@ -30,7 +30,46 @@ fn call(app: AppHandle, engine: State<'_, Engine>, path: String, body: Option<Va
         println!("{}", answer.as_ref().map_or_else(|e| format!("failed: {e}"), |v| format!("ok, {} projects", v["projects"].as_array().map_or(0, Vec::len))));
         app.exit(i32::from(answer.is_err()));
     }
+    if path == "/api/looked" {
+        badge(&app, news(api));
+    }
     answer
+}
+
+/// How often the app looks by itself, also while its window is away.
+const BEAT: Duration = Duration::from_secs(30);
+
+/// How many things are new, or nothing while that is not known.
+fn news(api: &mut Api) -> Option<i64> {
+    api.get("/api/pulse")?.ok().filter(|p| p["ready"] == true).and_then(|p| p["news"].as_i64())
+}
+
+/// The number on the icon in the Dock. Where a system has none, nothing happens.
+fn badge(app: &AppHandle, news: Option<i64>) {
+    if let (Some(w), Some(n)) = (app.get_webview_window("main"), news) {
+        let _ = w.set_badge_count((n > 0).then_some(n));
+    }
+}
+
+fn watch(app: &AppHandle) {
+    let mut told = None;
+    loop {
+        thread::sleep(BEAT);
+        // What a person does on the screens goes first.
+        let now = match app.state::<Engine>().api.try_lock() {
+            Ok(mut api) => api.as_mut().ok().and_then(news),
+            Err(_) => None,
+        };
+        if now.is_none() || now == told {
+            continue;
+        }
+        badge(app, now);
+        // Once, and only for something that came while the app was open.
+        if let Some(w) = app.get_webview_window("main").filter(|w| told.is_some() && now > told && !w.is_focused().unwrap_or(true)) {
+            let _ = w.request_user_attention(Some(UserAttentionType::Informational));
+        }
+        told = now;
+    }
 }
 
 /// On Linux what was copied is gone with the one who copied it, so this one stays.
@@ -60,9 +99,26 @@ fn main() {
                 for w in app.webview_windows().values() {
                     w.hide()?;
                 }
+            } else {
+                let app = app.handle().clone();
+                thread::spawn(move || watch(&app));
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("the window could not be opened");
+        // On a Mac an app stays when its window is closed, so it can go on watching. Quit ends it.
+        .on_window_event(|w, e| {
+            if let (true, WindowEvent::CloseRequested { api, .. }) = (cfg!(target_os = "macos"), e) {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("the window could not be opened")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let (RunEvent::Reopen { .. }, Some(w)) = (&_event, _app.get_webview_window("main")) {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        });
 }

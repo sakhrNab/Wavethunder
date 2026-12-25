@@ -53,7 +53,7 @@ export function Waiting({ drafts, projects, names, about, running, shared, busy,
   const sum = moved.reduce((n, x) => n + x, 0)
   const effect = sum === 0 ? '' : `${k(Math.abs(sum))} tokens ${sum < 0 ? 'less' : 'more'}${moved.length > 1 ? ` over the starts of ${moved.length} projects` : ' at each start'}. `
   const along = (id: string) => (id === shared.id && shared.with.length > 0 ? `Also changes ${plural(shared.with.length, 'other folder')} of the same repository: ${shared.with.slice(0, 3).join(', ')}${shared.with.length > 3 ? ` and ${shared.with.length - 3} more` : ''}.` : 'Changes this project only.')
-  const where = setups.length === 1 ? nameOf(setups[0]![0]) : plural(setups.length, 'setup')
+  const where = setups.length === 1 ? nameOf(setups[0]![0]) : plural(setups.length, 'place')
   // Choices for another project must not shout on this one's pages.
   const aside = about !== null && !notice?.problems.length && setups.every(([id]) => id !== GLOBAL && id !== about)
   return (

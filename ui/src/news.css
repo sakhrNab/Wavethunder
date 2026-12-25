@@ -1,0 +1,47 @@
+/* What is new. The bolt comes down at the left and throws a branch at every new thing. */
+.news { display: flex; flex-direction: column; }
+.news > header { position: relative; z-index: 1; padding: 24px 32px 20px; }
+.news .lead { margin-top: 8px; max-width: 84ch; }
+/* The buttons stand beside the words, so the first branch has room to come down. */
+.news > .arrivals-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 32px; padding-bottom: 4px; }
+.arrivals-head h1 { grid-column: 1 / -1; } .arrivals-head .news-acts { margin-top: 0; }
+.came { font-weight: 700; color: var(--new); }
+.news-acts { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+
+.arrivals { position: relative; padding: 14px 32px 18px 0; }
+/* It comes out of the dark, not out of an edge. */
+.arrivals-bolt { position: absolute; left: 0; top: 0; pointer-events: none; mask-image: linear-gradient(transparent, #000 46px); }
+.arrival { position: relative; display: grid; grid-template-columns: 210px 40px minmax(0, 1fr) 140px 130px; align-items: center; column-gap: 20px; min-height: 76px; }
+/* When it happened: a knot on the bolt, and a line to the words. */
+.arrivals-at { position: relative; display: flex; align-items: center; height: 40px; padding-left: 290px; font-size: 15px; color: var(--soft); } .arrivals-at b { font-weight: 640; }
+.arrivals-at i { position: absolute; left: var(--x); top: 19px; width: calc(280px - var(--x)); height: 1px; background: linear-gradient(90deg, var(--accent), var(--line-strong)); }
+.arrivals-at i::before { content: ''; position: absolute; left: -5px; top: -5px; width: 11px; height: 11px; border-radius: 50%; background: #fff6cf; box-shadow: 0 0 0 3px #3a2a05, 0 0 14px 4px rgb(255 200 60 / .75); }
+.arrival::after { content: ''; position: absolute; left: 290px; right: 0; bottom: 0; height: 1px; background: var(--line); }
+.arrival:last-child::after, .arrival:has(+ .arrivals-at)::after { display: none; }
+.arrival > .mark { grid-column: 2; }
+.arrival-name { display: grid; gap: 1px; padding: 8px 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
+.arrival-name b { font-size: 18px; font-weight: 680; line-height: 1.25; }
+.arrival-name:hover b { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+.arrival-name small { font-size: 14px; color: var(--soft); }
+.arrival-size { text-align: right; font-variant-numeric: tabular-nums; }
+.arrival-size > b { font-size: 26px; font-weight: 760; font-stretch: 108%; letter-spacing: -.01em; color: var(--new); }
+.arrival-act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.arrival small { font-size: 13px; color: var(--soft); } .arrival-act small.yours { color: var(--accent); }
+.news-rest { padding: 14px 32px 36px; }
+.news-rest h2 { margin-bottom: 10px; font-size: 17px; }
+
+.calm-news { position: relative; justify-content: center; padding: 0 0 8vh 32px; overflow: hidden; }
+.calm-news > :not(.big-bolt) { position: relative; }
+.calm-news h1 { max-width: 500px; }
+.calm-news .lead { max-width: 46ch; margin-top: 14px; font-size: 17px; }
+
+/* The bell with its number, and the line below the other pages. */
+.bell { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: -4px 0 -4px auto; padding: 0 8px; font: inherit; font-size: 13px; color: var(--soft); background: none; border: 0; border-radius: 9px; cursor: pointer; }
+.brand .bell .wt-icon { color: inherit; }
+@media (max-width: 1279px) { .bell { gap: 4px; padding: 0 6px; } }
+.bell b { min-width: 14px; font-weight: 720; text-align: center; font-variant-numeric: tabular-nums; }
+.bell.rings { color: var(--new); background: var(--new-ground); }
+.bell:hover { color: var(--text); background: var(--raised); } .bell.rings:hover { background: var(--new-mark); }
+.bell[aria-current=page] { color: var(--text); background: var(--selected); }
+.waiting.fresh { box-shadow: inset 4px 0 0 var(--new); }
+@media (max-width: 1279px) { .news > header, .news-rest { padding-inline: 22px; } .arrivals { padding-right: 22px; } .arrival { grid-template-columns: 180px 40px minmax(0, 1fr) 140px 120px; column-gap: 16px; } .arrival::after { left: 252px; } .arrivals-at { padding-left: 252px; } .arrivals-at i { width: calc(242px - var(--x)); } }

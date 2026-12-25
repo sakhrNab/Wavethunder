@@ -135,3 +135,50 @@ export function strike(dark: Reach, bright: readonly Reach[], clear: number, gro
   })
   return { forks, dark: [...down, [x + 40, 176], [x + 8, 250], [x, ground]], bright: strands.sort((a, c) => a.i - c.i).map((s) => s.way) }
 }
+
+/** The bolt that falls out of the river where the person stands. The branches lie side by side in it, in the order of
+ *  where they land, so none crosses another. Always the same number of turns, so it can follow the hand. */
+export function fall(from: Point, reaches: readonly Reach[], ground: number): Point[][] {
+  const order = reaches.map((r, i) => ({ r, i })).sort((a, b) => a.r.x - b.r.x)
+  const all = reaches.reduce((n, r) => n + r.width, 0)
+  const [x0, y0] = from
+  const high = ground - y0
+  let left = x0 - all / 2
+  const ways: Point[][] = []
+  for (const { r, i } of order) {
+    const x = left + r.width / 2
+    left += r.width
+    const far = r.x - x
+    const lean = Math.sign(far) * Math.min(1, Math.abs(far) / 240)
+    // What goes farthest leaves first and stays above the others, all the way.
+    const inner = order.filter((o) => Math.sign(o.r.x - x0) === Math.sign(r.x - x0) && Math.abs(o.r.x - x0) < Math.abs(r.x - x0)).length
+    const leave = y0 + high * (0.36 - 0.05 * inner)
+    const land = ground - high * (0.17 + 0.05 * inner)
+    const on = (t: number, off: number): Point => [x + far * t, leave + (land - leave) * t + off]
+    ways[i] = [[x, y0 - 4], [x + 5, y0 + (leave - y0) * 0.55], [x - 3, leave], on(0.36, high * 0.045), on(0.43, -high * 0.02), on(0.76, high * 0.035), on(0.82, -high * 0.015), [r.x + lean * 5, land], [r.x, ground]]
+  }
+  return ways
+}
+
+/** One branch for each line: they come down together at the left and leave where their line stands. `marks` are the
+ *  places they land on, from the top. What `stays` goes on to the foot. */
+export function arrive(marks: readonly { x: number; y: number; width: number }[], stays = { width: 0, to: 0 }): { ways: Point[][]; foot: Point[] } {
+  const all = marks.reduce((n, m) => n + m.width, stays.width)
+  const RUN = 58
+  // All turn at the same heights, so that they stay side by side.
+  const bend = (y: number) => { const n = Math.floor((y + 30) / RUN); return (n % 2 ? 9 : -8) + (n % 3 ? 0 : 5) }
+  const down = (x: number, to: number) => {
+    const way: Point[] = []
+    for (let y = -30; y < to; y += RUN) way.push([x + bend(y), y], [x + bend(y) * 0.2, y + 14])
+    return way
+  }
+  let right = 84 + all / 2
+  const ways = marks.map((m) => {
+    const x = right - m.width / 2
+    right -= m.width
+    const leave = m.y - 40
+    return [...down(x, leave - 12), [x + 2, leave], [x + (m.x - x) * 0.5, leave + 17], [x + (m.x - x) * 0.58, leave + 13], [m.x - 6, m.y - 7], [m.x, m.y]] as Point[]
+  })
+  const x = right - stays.width / 2
+  return { ways, foot: [...down(x, stays.to - 20), [x, stays.to]] }
+}

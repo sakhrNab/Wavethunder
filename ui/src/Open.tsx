@@ -8,7 +8,7 @@ import { hasOwn } from './One'
 import { Button } from './ui/controls'
 import './open.css'
 
-const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
 /** When a changed setting gets into a session that is already open. Hooks, permissions (subagents) and plugins are
  *  documented by Claude Code; so is that instructions and memory are read again at /clear and /compact. For skills

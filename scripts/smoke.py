@@ -24,6 +24,23 @@ def put(p, v):
     p.write_text(v if isinstance(v, str) else json.dumps(v, indent=2))
 
 
+# Stands in for Claude Code: keeps what it was asked, and answers with one good and one impossible tip.
+CLAUDE = """#!/bin/sh
+here=$(dirname "$0")
+printf '%s\\n' "$@" > "$here/args"
+cat > "$here/asked"
+[ -f "$here/slow" ] && exec sleep 60
+n=$(grep '| paint' "$here/asked" | cut -d' ' -f1)
+printf '{"is_error":false,"structured_output":{"summary":"Less paint.","advice":[{"n":%s,"do":"name","keep":[],"why":"Rarely needed."},{"n":999,"do":"off","keep":[],"why":"Not there."}]},"usage":{"input_tokens":50,"output_tokens":9},"modelUsage":{"claude-test":{}}}' "$n"
+"""
+
+
+def session(p, names, tokens):
+    """One log as Claude Code writes it."""
+    rows = [{'type': 'attachment', 'cwd': str(p), 'version': '2.1.0', 'attachment': {'type': 'skill_listing', 'names': names, 'content': '\n'.join(f'- {x}: ' + 'words ' * 40 for x in names)}}]
+    return '\n'.join(map(json.dumps, [*rows, {'type': 'assistant', 'message': {'usage': {'input_tokens': tokens}, 'content': []}}]))
+
+
 def make(home):
     c = home / '.claude'
     put(c / 'settings.json', {'env': {'TOKEN': 'keep'}, 'enabledPlugins': {'kit@market': True},
@@ -153,6 +170,42 @@ def main():
         step('forgets it with its file', app.call('/api/own-forget', {'session': one}) == [] and not pathlib.Path(path).exists())
         t = app.call('/api/timeline')
         names = lambda i: {t['things'][x]['name'] for l in t['projects'] if l['id'] == i for x in l['sessions'][0][2]}
+        step('knows what every session weighed', len(past := app.call('/api/past?' + a)) == 3 and all(n for s in past for _, n in s[2]))
+        step('nothing is new while no session began since', app.call('/api/news')['items'] == [] and app.call('/api/pulse')['news'] == 0)
+        at = int(time.time())
+        app.call('/api/looked', {'at': at})
+        log = home / '.claude/projects' / a / 'alpha-new.jsonl'
+        put(log, session(home / 'code/alpha', ['paint', 'write', 'count', 'fresh'], 9900))
+        os.utime(log, (at + 5, at + 5))
+        pulse = app.call('/api/pulse')
+        came = app.call('/api/news')
+        step('notices a new session and tells what is new in it', pulse == {'stamp': 1, 'news': 1, 'ready': True} and [(x['name'], x['was'], len(x['projects'])) for x in came['items']] == [('fresh', None, 1)])
+        app.call('/api/looked', {'at': at + 5})
+        step('refuses to look into the future', app.call('/api/looked', {'at': at + 9999}) == 422)
+        if os.name != 'nt':
+            tool = home / '.local/bin/claude'
+            put(tool, CLAUDE)
+            tool.chmod(0o755)
+            ask = {'setup': a, 'tool': 'claude'}
+            show = app.call('/api/advice-show', ask)
+            step('shows what would be sent: names and sizes, no text of a file', '| paint: Use this to paint' in show['text'] and 'Be kind' not in show['text'] and 'remember' not in show['text'] and not (tool.parent / 'asked').exists())
+
+            def wait():
+                for _ in range(50):
+                    s = app.call('/api/advice?' + a)
+                    if not s['asking']:
+                        return s
+                    time.sleep(0.1)
+                return s
+            app.call('/api/advice-ask', ask)
+            got = wait()
+            args = (tool.parent / 'args').read_text().split('\n')
+            step('asks exactly that, with every tool off', (tool.parent / 'asked').read_text() == show['text'] and args[args.index('--tools') + 1] == '' and '--safe-mode' in args and '--no-session-persistence' in args)
+            step('keeps only advice that can be followed', [(t['control'], t['key'], t['act']) for t in got['advice']['tips']] == [('skill', 'paint', 'name')] and got['advice']['tokens_in'] == 50)
+            step('advice changes nothing by itself', app.call('/api/report')['drafts'] == [] and read('code/alpha/.claude/settings.local.json') == {})
+            put(tool.parent / 'slow', '')
+            busy = app.call('/api/advice-ask', ask)['asking']
+            step('one question at a time, and it can be stopped', busy['setup'] == a and app.call('/api/advice-ask', ask) == 422 and app.call('/api/advice-stop', {'setup': a})['asking'] is None and app.call('/api/advice?' + a)['advice'] is not None)
         desktop = ROOT / 'target/release' / ('wavethunder-desktop.exe' if os.name == 'nt' else 'wavethunder-desktop')
         if desktop.exists():
             app.stop()

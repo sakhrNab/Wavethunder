@@ -129,7 +129,7 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
   )
 }
 
-const when = (t: number) => new Date(t * 1000).toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const when = (t: number) => new Date(t * 1000).toLocaleString('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
 /** One version, as far as it is about this item, with the button that turns it around. */
 function Past({ v, all, on, first, item, file, busy, way }: { v: Version; all: readonly Version[]; on: boolean; first: boolean; item: string | undefined; file: string | undefined; busy: boolean; way: { label: string; go: () => void } }) {

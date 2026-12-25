@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Limits } from './limit'
 import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
 import type { Own } from './alone'
+import type { Past } from './past'
+import type { AdviceState, Tool } from './tips'
 import { ask } from './desktop'
 
 /** The key arrives after '#', with an optional page behind it: `#key/setup`. */
@@ -81,6 +83,32 @@ export const useOwn = (version: string) => useLoad<Own[]>('/api/own', version)
 export const chooseOwn = (setup: string, session: string, picks: { control: string; key: string; state: State | null }[]) => call<Own[]>('/api/own', { setup, session, picks })
 export const forgetOwn = (session: string) => call<Own[]>('/api/own-forget', { session })
 
+/** One thing that is new since the person last looked, or grew: where, and what it weighs there. */
+export interface Came { item: string; kind: string; name: string; projects: [string, number][]; was: number | null; at: number }
+/** `at` is the moment this was read, up to which the person can say that it was seen. */
+export interface Fresh { since: number; at: number; first: boolean; items: Came[] }
+export const useFresh = (version: number) => useLoad<Fresh>('/api/news', version)
+export const seenUpTo = (at: number) => call<Fresh>('/api/looked', { at })
+
+/** Every session of one project with the weight of each thing. */
+export const usePast = (id: string, version: number) => useLoad<Past>(`/api/past?${id}`, version)
+
+export const showQuestion = (setup: string, tool: Tool) => call<{ text: string; tokens: number; things: number }>('/api/advice-show', { setup, tool })
+export const askAdvice = (setup: string, tool: Tool) => call<AdviceState>('/api/advice-ask', { setup, tool })
+export const stopAdvice = (setup: string) => call<AdviceState>('/api/advice-stop', { setup })
+/** The last answer for one setup. Asked again and again only while an answer is on its way. */
+export function useAdvice(id: string, version: number): Load<AdviceState> {
+  const [turn, setTurn] = useState(0)
+  const load = useLoad<AdviceState>(`/api/advice?${id}`, `${version}.${turn}`)
+  const waiting = Boolean(load.data?.asking)
+  useEffect(() => {
+    if (!waiting || load.busy) return
+    const t = setTimeout(() => setTurn((n) => n + 1), 1200)
+    return () => clearTimeout(t)
+  }, [waiting, load.busy, turn])
+  return load
+}
+
 /** One session that is open right now. */
 export interface Running { id: string; project: string | null; name: string; busy: boolean; started_at: number }
 const BEAT = 15_000
@@ -93,4 +121,31 @@ export function useRunning(version: number): readonly Running[] {
   }, [])
   const text = JSON.stringify(useLoad<Running[]>('/api/running', `${version}b${beat}`).data ?? [])
   return useMemo(() => JSON.parse(text) as Running[], [text])
+}
+
+/** Not more often than this, or a busy computer would only read logs. */
+const REST = 60_000
+/** Calls `changed` when a session began or a file that decides what loads is another one. It says whether it could act
+ *  on it; if not, it is called again. */
+export function usePulse(changed: () => boolean): void {
+  const then = useRef(changed)
+  then.current = changed
+  useEffect(() => {
+    let [seen, last]: [number | null, number] = [null, Date.now()]
+    const look = () => {
+      if (document.hidden) return
+      call<{ stamp: number }>('/api/pulse').then(({ stamp }) => {
+        // The first stamp is only where this window comes in.
+        if (seen === null) { seen = stamp; return }
+        if (stamp === seen || Date.now() - last < REST) return
+        if (!then.current()) return
+        seen = stamp
+        last = Date.now()
+      }).catch(() => {})
+    }
+    look()
+    const t = setInterval(look, BEAT)
+    document.addEventListener('visibilitychange', look)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look) }
+  }, [])
 }
