@@ -6,7 +6,7 @@ import { askAdvice, showQuestion, stopAdvice, useAdvice } from './api'
 import { arrive } from './bolt'
 import { KIND_OF } from './Changes'
 import { iconOf, kindOf, switchesOf } from './kinds'
-import { GLOBAL, type Drafts, type Kinds, k, plural, refId, refName, totals } from './model'
+import { GLOBAL, type Drafts, type Kinds, k, plural, readable, refId, refName, totals } from './model'
 import { SIDE, moment } from './News'
 import { type Act, type Advice, type Tip, type Tool, TOOL, leave, standing, take, wants } from './tips'
 import { Button, Icon, Name, Segmented } from './ui/controls'
@@ -170,9 +170,10 @@ export function AdvicePage(props: ScreenProps & { busy: boolean }) {
     const list = wants(tip, about, { projects, set, switches })
     const d = take(list, {})
     const saves = tip.act === 'shorten' ? 0 : at.reduce((n, p) => n + totals(p, {}).after - totals(p, d).after, 0)
-    const kind = source?.entries.find((e) => e.switch && refId(e.switch) === refId(tip))?.kind ?? (KIND_OF[tip.control] as Kinds)
+    const entry = source?.entries.find((e) => e.switch && refId(e.switch) === refId(tip))
+    const kind = entry?.kind ?? (KIND_OF[tip.control] as Kinds)
     const size = Math.max(0, ...at.map((p) => p.items.filter((i) => i.when === 'startup' && i.switch && refId(i.switch) === refId(tip)).reduce((n, i) => n + i.tokens, 0)))
-    return { tip, list, kind, name: refName(tip), saves, size, at: tip.act === 'shorten' ? 'none' : standing(list, drafts) }
+    return { tip, list, kind, name: entry && (kind === 'connector' || kind === 'mcp') ? readable(entry.name) : refName(tip), saves, size, at: tip.act === 'shorten' ? 'none' : standing(list, drafts) }
   }).sort((a, b) => gain(b) - gain(a)), [data, about, projects, set, switches, drafts, source])
   const asking = data?.asking
   const mine = asking && asking.setup === about

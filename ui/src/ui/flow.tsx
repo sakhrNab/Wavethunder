@@ -50,6 +50,8 @@ interface Part {
   text: string
   /** Of the letters that fall. */
   size: number
+  /** It runs to the right, so its names are read along the way and not against it. */
+  right: boolean
 }
 /** Straight columns, cut to the shape. */
 function columns(inner: Path2D, [x0, y0, x1, y1]: readonly [number, number, number, number], size: number): Cell[] {
@@ -63,7 +65,7 @@ function partOf({ way, width, tip, tone, loads }: Strand): Part {
   const xs = way.map((p) => p[0])
   const dark = tone === 'dark'
   return {
-    outer: new Path2D(body(way, width, tip)), inner, middle: lane(way), width, tone, size: 9.6, text: loads.map((l) => l.text).join('').replace(/\s+/g, dark ? '' : ' '),
+    outer: new Path2D(body(way, width, tip)), inner, middle: lane(way), width, tone, size: 9.6, right: way.at(-1)![0] > way[0]![0] + 30, text: loads.map((l) => l.text).join('').replace(/\s+/g, dark ? '' : ' '),
     lanes: dark ? [] : lanes(way, width - 2 * RIM, loads, tip),
     cells: dark && width > 6 ? columns(inner, [Math.min(...xs) - width, 0, Math.max(...xs) + width, way.at(-1)![1]], 9.6) : [],
   }
@@ -167,7 +169,7 @@ function streaming(c: CanvasRenderingContext2D, p: Part, n: number, t: number): 
   }
   c.clip(p.inner)
   const base = c.getTransform()
-  const put = (text: string, x: number, y: number, angle: number) => { c.translate(x, y); c.rotate(angle + Math.PI); c.fillText(text, 0, 0); c.setTransform(base) }
+  const put = (text: string, x: number, y: number, angle: number) => { c.translate(x, y); c.rotate(p.right ? angle : angle + Math.PI); c.fillText(text, 0, 0); c.setTransform(base) }
   p.lanes.forEach(({ lane: row, size, text }, r) => {
     const seed = n * 31 + r + 1
     c.font = `700 ${size.toFixed(2)}${FONT}`
@@ -186,10 +188,10 @@ function streaming(c: CanvasRenderingContext2D, p: Part, n: number, t: number): 
     for (let i = 0, s = moved % step; s < row.far.at(-1)!; i++, s += step) {
       while (corner < row.far.length - 2 && row.far[corner]! + TURNING < s) corner++
       const off = Math.abs(row.far[corner]! - s) < TURNING
-      const letter = off ? ' ' : text[wrap(turned - i + r * 57, text.length)]!
+      const letter = off ? ' ' : text[wrap((p.right ? i - turned : turned - i) + r * 57, text.length)]!
       const { x, y, angle } = along(row, s)
       if (angle !== piece.angle) { flush(); piece = { text: '', x, y, angle } }
-      piece.text = letter + piece.text
+      piece.text = p.right ? piece.text + letter : letter + piece.text
       end = { x, y }
       if (letter === ' ') continue
       const run = (t * pace - s) / apart + chance(seed + 0.25)
@@ -423,7 +425,7 @@ const SIGN_D = `${SIGN.map(([x, y], i) => `${i ? 'L' : 'M'}${x * 25} ${y * 25}`)
 const SIGN_TEXT = ['skills', 'connectors', 'memory', 'hooks', 'instructions', 'subagents', 'plugins'].map((x, i) => `${x} ${DIGITS.slice(i * 5, i * 5 + 18)} `).join('')
 function signPart({ d, text, tone }: Sign): Part {
   const shape = new Path2D(d)
-  return { outer: shape, inner: shape, middle: lane([[300, 0], [300, SIDE]]), width: 60, tone, lanes: [], text, size: 15, cells: columns(shape, [126, 44, 480, 560], 15) }
+  return { outer: shape, inner: shape, middle: lane([[300, 0], [300, SIDE]]), width: 60, tone, lanes: [], text, size: 15, right: false, cells: columns(shape, [126, 44, 480, 560], 15) }
 }
 export function BigBolt({ calm, text }: { calm?: boolean; /** What rains in it, instead of the names of the kinds. */ text?: string }) {
   return <span className="big-bolt" aria-hidden="true"><Flow w={SIDE} h={SIDE} strands={[]} sign={{ d: SIGN_D, text: text || SIGN_TEXT, tone: calm ? 'dark' : 'lit' }} /></span>

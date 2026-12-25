@@ -123,7 +123,7 @@ export function NewsPage(props: Props) {
   return (
     <main className="news scroll">
       <header>
-        <h1>{what} {data.first ? 'since a week ago' : `since you looked ${moment(data.since)}`}</h1>
+        <h1>{what} {data.first ? 'since a week ago' : `since ${moment(data.since)}`}</h1>
         <p className="lead">{top.adds > 0 ? <>They add up to <b className="came">{k(top.adds)} tokens</b> at every start of {names.get(top.id)}{top.of > 1 ? `, the most of the ${projects.filter((p) => list.some((a) => a.where.some((w) => w[0] === p.id))).length} projects they reached` : ''}.</> : 'Their size is not in the logs.'} What you do not want there goes with one press, and waits for Apply.</p>
         <div className="news-acts">
           <Button variant="primary" icon="check" disabled={busy} onClick={() => mark(data.at, data.since)}>I have seen it</Button>

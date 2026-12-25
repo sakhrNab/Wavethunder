@@ -8,7 +8,7 @@
 .arrivals { position: relative; padding: 6px 32px 18px 0; }
 /* It comes out of the dark, not out of an edge. */
 .arrivals-bolt { position: absolute; left: 0; top: 0; pointer-events: none; mask-image: linear-gradient(transparent, #000 46px); }
-.arrival { position: relative; display: grid; grid-template-columns: 210px 40px minmax(0, 1fr) auto 130px; align-items: center; column-gap: 20px; min-height: 76px; }
+.arrival { position: relative; display: grid; grid-template-columns: 210px 40px minmax(0, 1fr) 140px 130px; align-items: center; column-gap: 20px; min-height: 76px; }
 .arrival::after { content: ''; position: absolute; left: 290px; right: 0; bottom: 0; height: 1px; background: var(--line); }
 .arrival:last-child::after { display: none; }
 .arrival > .mark { grid-column: 2; }
@@ -37,4 +37,4 @@
 .bell:hover { color: var(--text); background: var(--raised); } .bell.rings:hover { background: var(--new-mark); }
 .bell[aria-current=page] { color: var(--text); background: var(--selected); }
 .waiting.fresh { box-shadow: inset 4px 0 0 var(--new); }
-@media (max-width: 1279px) { .news > header, .news-rest { padding-inline: 22px; } .arrivals { padding-right: 22px; } .arrival { grid-template-columns: 180px 40px minmax(0, 1fr) auto 120px; column-gap: 16px; } .arrival::after { left: 252px; } }
+@media (max-width: 1279px) { .news > header, .news-rest { padding-inline: 22px; } .arrivals { padding-right: 22px; } .arrival { grid-template-columns: 180px 40px minmax(0, 1fr) 140px 120px; column-gap: 16px; } .arrival::after { left: 252px; } }
