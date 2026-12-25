@@ -186,6 +186,15 @@ fn header(p: &Path) -> (Option<String>, usize) {
     (name, chars)
 }
 
+/// What a skill or subagent says about itself in its header.
+pub(crate) fn description(p: &Path) -> String {
+    let text = fs::read_to_string(p).unwrap_or_default();
+    let Some(head) = text.strip_prefix("---").and_then(|t| t.split("\n---").next()) else { return String::new() };
+    let mut lines = head.lines().skip_while(|l| !l.starts_with("description:"));
+    let first = lines.next().map(|l| l["description:".len()..].trim().trim_matches(['>', '|', '-', '"', '\''])).unwrap_or_default();
+    std::iter::once(first).chain(lines.take_while(|l| l.starts_with([' ', '\t'])).map(str::trim)).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 fn size(p: &Path) -> usize {
     fs::read_to_string(p).map_or(0, |t| t.chars().count().div_ceil(4))
 }
@@ -542,31 +551,37 @@ pub struct Lane {
 
 /// What each session of each project really loaded, from the logs.
 pub fn timeline(home: &Path, projects: &[Project], store: &mut Store) -> Result<Timeline, String> {
-    let since = secs(std::time::SystemTime::now()) as i64 - TIMELINE_DAYS * 86_400;
     let mut lists = Vec::new();
     for p in projects.iter().filter(|p| p.exists && !p.temporary) {
-        lists.push((p.id.clone(), sessions(home, p, store, Some(since))?));
+        lists.push((p.id.clone(), listed(home, p, store)?));
     }
     let things = store.things()?;
     let place: BTreeMap<i64, usize> = things.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
     let mut lanes = Vec::new();
     for (id, list) in lists {
         let mut out = Vec::new();
-        let begun = |s: &Session| s.started_at.unwrap_or(s.file_modified);
-        let mut list: Vec<Session> = list.into_iter().filter(|s| s.listed == 1 && begun(s) >= since).collect();
-        list.sort_by_key(begun);
         for s in &list {
-            out.push((begun(s), s.start_tokens.unwrap_or(0), store.session_things(&s.id)?.iter().filter_map(|t| place.get(t).copied()).collect()));
+            out.push((s.begun(), s.start_tokens.unwrap_or(0), store.session_things(&s.id)?.iter().filter_map(|t| place.get(&t.0).copied()).collect()));
         }
         lanes.push(Lane { id, sessions: out });
     }
     Ok(Timeline { things: things.into_iter().map(|(_, t)| Seen { item: t.item, kind: t.kind, name: t.name }).collect(), projects: lanes })
 }
 
-fn loaded(start: &crate::scan::Start, home: &Path, p: &Project, servers: &[String]) -> Vec<Thing> {
+/// Every session of a project that lists what it loaded, the oldest first. Claude Code deletes old logs, so what is
+/// known of a session stays even when its log is gone.
+pub(crate) fn listed(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<Session>, String> {
+    let since = secs(std::time::SystemTime::now()) as i64 - TIMELINE_DAYS * 86_400;
+    sessions(home, p, store, Some(since))?;
+    let mut list = store.listed(&p.cwd.to_string_lossy(), since)?;
+    list.sort_by_key(Session::begun);
+    Ok(list)
+}
+
+fn loaded(start: &crate::scan::Start, home: &Path, p: &Project, servers: &[String]) -> Vec<(Thing, i64)> {
     let kind = |k: Kind| serde_json::to_value(k).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let items = start.build(home, &p.cwd, servers).finish(&BTreeMap::new());
-    items.into_iter().filter(|i| i.scope != Scope::Fixed && i.when == When::Startup).map(|i| Thing { kind: kind(i.kind), item: i.id, name: i.name }).collect()
+    items.into_iter().filter(|i| i.scope != Scope::Fixed && i.when == When::Startup).map(|i| (Thing { kind: kind(i.kind), item: i.id, name: i.name }, i.tokens as i64)).collect()
 }
 
 /// The newest sessions with their start size. Each log is read once and then remembered.
@@ -587,7 +602,7 @@ fn sessions(home: &Path, p: &Project, store: &mut Store, since: Option<i64>) -> 
         let id = stem(&f);
         let known = store.session(&id)?;
         // The start of a log never changes, only its end grows.
-        if let Some(k) = known.filter(|k| k.listed > 0 && (k.start_tokens.is_some() || k.file_bytes == bytes)) {
+        if let Some(k) = known.filter(|k| k.listed > 0 && (k.weighed || k.listed == 2) && (k.start_tokens.is_some() || k.file_bytes == bytes)) {
             if (k.file_bytes, k.file_modified) != (bytes, modified) {
                 let s = Session { file_bytes: bytes, file_modified: modified, ..k };
                 fresh.push((s.clone(), vec![]));
@@ -604,6 +619,7 @@ fn sessions(home: &Path, p: &Project, store: &mut Store, since: Option<i64>) -> 
         let s = Session {
             id,
             listed: if full.is_some() { 1 } else { 2 },
+            weighed: full.is_some(),
             start_tokens: start.as_ref().map(|s| s.tokens as i64),
             started_at: start.as_ref().and_then(|s| s.started),
             claude_version: start.and_then(|s| s.version),

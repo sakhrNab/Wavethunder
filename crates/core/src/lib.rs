@@ -4,6 +4,7 @@
 //! and reports names, sizes and counts, never the contents of instructions, memory, hooks or
 //! conversations.
 
+pub mod advice;
 pub mod api;
 pub mod apply;
 pub mod catalog;
@@ -11,11 +12,13 @@ pub mod controls;
 pub mod editions;
 mod kept;
 pub mod limits;
+pub mod news;
 pub mod own;
 pub mod running;
 pub mod scan;
 pub mod startup;
 pub mod store;
+pub mod watch;
 
 pub use scan::{Project, Report, scan};
 pub use startup::{Item, Kind, Scope, When};

@@ -9,13 +9,16 @@ use std::{
 };
 use crate::{
     Project, Report,
+    advice::{self, Advice, Job, Tool},
     apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
     catalog, limits, own,
     controls::{Ref, State, main_folder, settings_root},
     kept::Known,
+    news,
     running::running,
     scan::scan_again,
     store::{Change, Store},
+    watch::Eye,
     Scope,
 };
 
@@ -28,6 +31,12 @@ pub struct Api {
     store: Store,
     last: Report,
     known: Known,
+    eye: Eye,
+    /// How many things were new at the last look, with the mark of that look.
+    fresh: Option<(u64, usize)>,
+    job: Option<Job>,
+    /// Why the last question got no answer, and for which setup.
+    unanswered: Option<(String, String)>,
 }
 
 type Reply = Result<Value, String>;
@@ -38,6 +47,10 @@ struct Pick {
     what: Ref,
     /// `null` forgets the choice.
     state: Option<State>,
+}
+
+fn now() -> i64 {
+    crate::scan::secs(std::time::SystemTime::now()) as i64
 }
 
 fn value(v: impl Serialize) -> Reply {
@@ -51,7 +64,7 @@ impl Api {
         let mut store = Store::open(&data.join("wavethunder.db"))?;
         recover(&home, &data, &mut store);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), home, data, store })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, home, data, store })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -83,9 +96,65 @@ impl Api {
             ("/api/limits", id) => self.limits(id),
             ("/api/own", _) => self.owns(),
             ("/api/running", _) => value(running(&self.home, &self.last.projects)),
+            ("/api/pulse", _) => self.pulse(),
+            ("/api/news", _) => self.news(),
+            ("/api/past", id) => self.project(id).and_then(|p| p.map(|p| p.id.clone()).ok_or_else(|| "Which project?".into())).and_then(|id| {
+                let p = self.last.projects.iter().find(|p| p.id == id).ok_or("Which project?")?;
+                value(news::past(&self.home, p, &mut self.store)?)
+            }),
+            ("/api/advice", id) => self.setup(id).and_then(|s| self.advice(&s)),
             ("/api/timeline", _) => catalog::timeline(&self.home, &self.last.projects, &mut self.store).and_then(value),
             _ => return None,
         })
+    }
+
+    /// Whether anything changed since the last time, and how much of it the person has not seen. Cheap enough to be asked
+    /// again and again. `stamp` only ever goes up.
+    fn pulse(&mut self) -> Reply {
+        // Before the first report there is nothing to compare with.
+        if self.last.generated == 0 {
+            return Ok(json!({"stamp": 0, "news": 0}));
+        }
+        self.eye.look(&self.home, &self.last.projects);
+        if self.fresh.is_none_or(|f| f.0 != self.eye.stamp) {
+            self.news()?;
+        }
+        Ok(json!({"stamp": self.eye.stamp, "news": self.fresh.map_or(0, |f| f.1)}))
+    }
+
+    fn news(&mut self) -> Reply {
+        let news = news::news(&self.home, &self.last.projects, &mut self.store, now())?;
+        self.fresh = Some((self.eye.stamp, news.items.len()));
+        value(news)
+    }
+
+    /// The newest answer for one setup, and whether one is on its way for any.
+    fn advice(&mut self, setup: &str) -> Reply {
+        if let Some(answer) = self.job.as_mut().and_then(|j| j.answer(now())) {
+            let of = self.job.take().map(|j| j.setup.clone()).unwrap_or_default();
+            match answer {
+                Ok(a) => self.store.save_advice(&of, &a)?,
+                Err(e) => self.unanswered = Some((of, e)),
+            }
+        }
+        let id = |path: &str| if path.is_empty() { Some("") } else { self.last.projects.iter().find(|p| p.cwd.to_string_lossy() == path).map(|p| p.id.as_str()) };
+        let say = |a: Advice| {
+            let tips: Vec<Value> = a.tips.iter().map(|t| json!({"control": t.what.control, "key": t.what.key, "act": t.act.as_str(), "why": t.why, "keep": t.keep.iter().filter_map(|p| id(p)).collect::<Vec<_>>()})).collect();
+            json!({"tool": a.tool.as_str(), "model": a.model, "made_at": a.made_at, "summary": a.summary, "tokens_in": a.tokens_in, "tokens_out": a.tokens_out, "tips": tips})
+        };
+        Ok(json!({
+            "tools": advice::tools(&self.home),
+            "asking": self.job.as_ref().map(|j| json!({"setup": id(&j.setup), "tool": j.tool.as_str(), "since": j.since})),
+            "problem": self.unanswered.as_ref().filter(|u| u.0 == setup).map(|u| &u.1),
+            "advice": self.store.advice(setup)?.map(say),
+        }))
+    }
+
+    fn question(&mut self, id: &str) -> Result<advice::Question, String> {
+        match self.last.projects.iter().find(|p| p.id == id) {
+            Some(p) => advice::about_project(&self.home, p, &self.last.projects, &mut self.store),
+            None => advice::about_all(&self.home, &self.last.projects, &mut self.store),
+        }
     }
 
     /// The limits of one setup, and what its sessions did. For the global setup: those of every project.
@@ -189,7 +258,24 @@ impl Api {
         let id = body["setup"].as_str().unwrap_or_default().to_string();
         // Missing is not the same as global.
         let setup = if body["setup"].is_string() { self.setup(&id) } else { Err("Which setup?".into()) };
+        let tool = || body["tool"].as_str().and_then(Tool::parse).ok_or_else(|| "Claude or Codex?".to_string());
         Some(match path {
+            "/api/looked" => body["at"].as_i64().filter(|t| *t <= now()).ok_or_else(|| "Up to when?".to_string()).and_then(|t| self.store.look(t)).and_then(|()| self.news()),
+            "/api/advice-show" => setup.and_then(|_| tool()).and_then(|t| value(self.question(&id)?.preview(t))),
+            "/api/advice-ask" => setup.and_then(|s| {
+                let tool = tool()?;
+                if self.job.is_some() {
+                    return Err("One question is being answered already.".into());
+                }
+                let question = self.question(&id)?;
+                self.unanswered = None;
+                self.job = Some(advice::ask(&self.home, &self.data, &s, tool, question, now())?);
+                self.advice(&s)
+            }),
+            "/api/advice-stop" => setup.and_then(|s| {
+                self.job = None;
+                self.advice(&s)
+            }),
             "/api/draft" => setup.and_then(|s| {
                 let picks: Vec<Pick> = serde_json::from_value(body["picks"].clone()).map_err(|_| "Those choices could not be read.")?;
                 choose(&self.home, &mut self.store, &s, picks.into_iter().map(|p| (p.what, p.state)).collect())?;
