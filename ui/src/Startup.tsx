@@ -167,7 +167,7 @@ export function Startup(props: ScreenProps) {
     <main className="strike scroll">
       <div className="strike-top" ref={root} key={project.id}>
         {place.w > 0 && <Bolt w={place.w} clear={place.clear} branches={branches} />}
-        <header className="strike-head" style={{ height: HERO }}>
+        <header className={`strike-head${families.length < 3 ? ' few' : ''}`} style={{ height: HERO }}>
           <h1><b>{k(shown.after)}</b> tokens before you type</h1>
           <p className="lead" aria-live="polite">{say}{waits === 0 && evidence}</p>
           {list.length > 0 ? (
