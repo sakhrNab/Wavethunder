@@ -135,7 +135,8 @@ never. A project, or one session, can have its own.
 | Once an hour, which session wastes most | `WAVETHUNDER_HOURLY_NOTE` | off |
 
 - **A pause ends nothing.** Where a person sits in front of the session the call is refused with the reason, and the session stays open. A
-  `claude -p` run is held inside its next call and goes on by itself. No signal is sent to any process.
+  `claude -p` run is held inside its next call and goes on by itself. The guard sends no signal to any process. Only the button "Let it go on" does: it wakes a
+  `claude -p` run that another program had stopped.
 - **The weekly number** comes from what Claude Code hands to the status line and from the copy it keeps in `~/.claude.json`. Until the week starts
   again it only grows, so an old number still counts; its age is always shown.
 - **Another guard** is recognised by what its script does. Putting this one in place takes the other one's hook, status line and
@@ -144,7 +145,8 @@ never. A project, or one session, can have its own.
 - Claude is refused when it reaches for `guard.json` or for these names. That stops slips, not a program that sets out to get around it.
 
 Seen to work with Claude Code 2.1.358 in an invented home (`scripts/guard_with_claude.py`): refusing, holding and going on, the handover past the
-ceiling, short waits, and that a missing program stops nobody. Not tried there: the lines for subagents, which `scripts/smoke_guard.py` checks without Claude Code.
+ceiling, short waits, subagents only on a small model and only so many in an hour, and that a missing program stops nobody. How many run at once is
+checked by the unit tests, without Claude Code.
 
 **Could have been saved** on the page Spending means two things: what an answer read above 200k of context, and answers that only waited or took one
 small look. It is an estimate from the logs.

@@ -23,10 +23,16 @@ from smoke_guard import week
 CLAUDE = os.environ.get('WAVETHUNDER_CLAUDE') or shutil.which('claude')
 KEY = 'an-invented-key-for-a-server-on-this-computer'
 MODEL = 'claude-opus-5-6[1m]'
+# Begins the task of a subagent, so that the server knows who is asking.
+HELPER = 'You are the invented subagent'
 
 
 def bash(command):
     return 'Bash', {'command': command, 'description': 'Test'}
+
+
+def helper(**more):
+    return 'Agent', {'description': 'Test', 'prompt': f'{HELPER}: say done.', 'subagent_type': 'general-purpose', **more}
 
 
 # What the model does in each story, one tool call after the other, and how full its context is said to be.
@@ -37,6 +43,7 @@ STORIES = {
     'held': (20_000, [bash('echo done > held.txt')]),
     'person': (20_000, [bash('echo done > person.txt')]),
     'broken': (20_000, [bash('echo done > broken.txt')]),
+    'helpers': (20_000, [helper(), helper(model='haiku'), helper(model='haiku')]),
 }
 
 
@@ -45,6 +52,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     here = {}
     results = {}
+    begun = []
 
     def log_message(self, *a):
         pass
@@ -73,8 +81,11 @@ class Model(http.server.BaseHTTPRequestHandler):
             text = c.get('content')
             text = text if isinstance(text, str) else ' '.join(x.get('text', '') for x in text or [])
             Model.results.setdefault(story, {})[c['tool_use_id']] = (bool(c.get('is_error')), text)
-        # Without tools it is a side question, such as a title for the session.
-        n = len(got) if asked.get('tools') else len(calls)
+        # Without tools it is a side question, such as a title for the session. A subagent only says that it is done.
+        first = json.dumps(next((m['content'] for m in asked.get('messages', []) if m.get('role') == 'user'), ''))
+        if HELPER in first:
+            Model.begun.append(asked.get('model', ''))
+        n = len(got) if asked.get('tools') and HELPER not in first else len(calls)
         if n < len(calls):
             name, given = calls[n]
             text = json.dumps(given).replace('{here}', str(Model.here[story]))
@@ -120,12 +131,12 @@ def main():
     now = int(time.time())
     reset = now + 3 * 86400
 
-    def home(name, percent):
+    def home(name, percent, env=None):
         """An invented home where the guard was put in place by the app itself, through Apply."""
         h = top / name
         code = h / 'code'
         put(code / 'README.md', 'Test')
-        put(h / '.claude/settings.json', {'permissions': {'allow': ['Bash', 'Write']}})
+        put(h / '.claude/settings.json', {'permissions': {'allow': ['Bash', 'Write', 'Agent']}, 'env': env or {}})
         put(h / '.claude.json', {'hasCompletedOnboarding': True, 'theme': 'dark', 'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}, 'projects': {str(code): {'hasTrustDialogAccepted': True, 'hasCompletedProjectOnboarding': True}}, **week(percent, reset, now - 60)})
         app = App(h)
         try:
@@ -174,13 +185,13 @@ def main():
         return Model.results.get(story, {}).get(f'toolu_{story}_{n}')
 
     try:
-        with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            (low, _, a), (high, _, b), (broken, program, c) = pool.map(home, ('low', 'high', 'broken'), (50, 95, 95))
-        step('the app puts the guard in place in three invented homes', a and b and c)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            (low, _, a), (high, _, b), (broken, program, c), (saving, _, d) = pool.map(home, ('low', 'high', 'broken', 'saving'), (50, 95, 95, 72), ({}, {}, {}, {'WAVETHUNDER_HELPERS_PER_HOUR': '1'}))
+        step('the app puts the guard in place in four invented homes', a and b and c and d)
         program.rename(program.with_name('gone'))
-        runs = {s: start(h, s) for s, h in (('free', low), ('full', low), ('waits', low), ('held', high), ('broken', broken))}
+        runs = {s: start(h, s) for s, h in (('free', low), ('full', low), ('waits', low), ('held', high), ('broken', broken), ('helpers', saving))}
         seat = start(high, 'person', person=True)
-        out = {s: runs[s].communicate(timeout=75)[0].strip() for s in ('free', 'full', 'waits', 'broken')}
+        out = {s: runs[s].communicate(timeout=75)[0].strip() for s in ('free', 'full', 'waits', 'broken', 'helpers')}
         made = lambda h, f: (h / 'code' / f).exists()
         see = lambda s: f'{out.get(s, "")[:300]} {Model.results.get(s)}'
         step('below every line a call goes through', made(low, 'free.txt') and result('free', 0) and not result('free', 0)[0], see('free'))
@@ -188,6 +199,9 @@ def main():
         print('     the very first call past the ceiling was', 'let through' if made(low, 'full-1.txt') else 'refused as well')
         step('and the handover can still be written', made(low, 'HANDOVER-test.md') and not result('full', 2)[0], see('full'))
         step('a short wait is refused, with better advice', made(low, 'waits.txt') and (result('waits', 1) or (0, ''))[0] and 'one call' in result('waits', 1)[1], see('waits'))
+        step('at 72% a subagent on the large model is refused', (result('helpers', 0) or (0, ''))[0] and 'small model' in result('helpers', 0)[1], see('helpers'))
+        step('on a small model it starts', result('helpers', 1) is not None and not result('helpers', 1)[0] and any('haiku' in m for m in Model.begun), f'{Model.begun} {see("helpers")}')
+        step('and one more than the hour allows is refused', (result('helpers', 2) or (0, ''))[0] and 'in the last hour' in result('helpers', 2)[1], see('helpers'))
         step('without its program the guard stops nobody, even at 95%', made(broken, 'broken.txt'), see('broken'))
         step('at 95% a session with a person in front is refused, and stays open', until(lambda: result('person', 0), 45) and result('person', 0)[0] and 'PAUSED' in result('person', 0)[1] and not made(high, 'person.txt') and seat.poll() is None, see('person'))
         step('a run without a person waits meanwhile', runs['held'].poll() is None and not made(high, 'held.txt') and not result('held', 0), see('held'))

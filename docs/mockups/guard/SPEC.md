@@ -8,7 +8,7 @@ Two pages.
 
 | Page | Its question | Its one big thing |
 |---|---|---|
-| Guard | What is stopped, when, and what would be stopped right now? | The week as a bolt that climbs through its gates: 60 a note, 70 save, 85 last warning, 90 pause. A gate can be dragged, and the open sessions below say at once what that means for each of them |
+| Guard | What is stopped, when, and what would be stopped right now? | The week as a bolt that climbs through its gates: 60 a note, 70 slow down, 85 nearly stop, 90 pause. A gate can be dragged, and the open sessions below say at once what that means for each of them |
 | Spending | Which session wastes the most, and why? | Every session as a bar, the wasted part in orange, with the reason and what to do about it in words |
 
 ## Decisions
