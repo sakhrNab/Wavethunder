@@ -259,7 +259,7 @@ fn coloured(parts: &[Part]) -> String {
     let mut out = String::new();
     for (i, (tone, text)) in parts.iter().enumerate() {
         out += if i == 0 { "\u{26a1} " } else if *tone == "dim" { " " } else { "  \u{00b7}  " };
-        let code = match *tone { "stop" => "1;38;5;203", "mind" => "38;5;221", "dim" => "38;5;245", _ => "38;5;252" };
+        let code = match *tone { "stop" => "1;38;5;215", "mind" => "38;5;215", "dim" => "38;5;245", _ => "38;5;252" };
         out += &if plain { text.clone() } else { format!("\x1b[{code}m{text}\x1b[0m") };
     }
     out

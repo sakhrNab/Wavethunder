@@ -1,10 +1,10 @@
 /** The usage guard: the week on its way up through four lines, and what these lines mean for every session that is open.
  *  A line can be dragged, and the sessions below answer at once. Nothing is stopped by looking at it. */
 import { forOne } from './alone'
-import { type ReactNode, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
 import { askWeek, guardOwn, useLimits, useWatched, wakeRun } from './api'
-import { type Fate, GATES, type Gate, type GuardData, KEY, type Rules, type Watched, apart, callsOf, day, fateOf, leaveAsIs, lineOf, partsOf, putInPlace, reaches, rulesOf, rulesWith, span, stepOf, takeOut, waitsForPlace, weekCurve } from './rules'
+import { type Fate, GATES, type Gate, type GuardData, KEY, type Rules, type Watched, apart, callsOf, crossed, day, fateOf, half, leaveAsIs, lineOf, putInPlace, reaches, rulesOf, rulesWith, span, stepOf, takeOut, waitsForPlace, weekCurve } from './rules'
 import { AT_ONCE, type Limit, MODEL, voiceOf } from './limit'
 import { Block, Choice, type Place, Stand } from './Limits'
 import { GLOBAL, type State, k, loads, ownState, pick, plural, refName, stateOf } from './model'
@@ -16,16 +16,18 @@ import './guard.css'
 
 const TALL = 272
 const ROW = 62
-const NAMES: Readonly<Record<Gate, string>> = { pause: 'Pause', warn: 'Last warning', save: 'Save', note: 'Note' }
+const NAMES: Readonly<Record<Gate, string>> = { pause: 'Pause', warn: 'Nearly stop', save: 'Slow down', note: 'Note' }
 const FATES: Readonly<Record<Fate, [now: string, would: string, more: string]>> = {
-  still: ['Stands still', 'Stands still', 'Another program stopped it. It goes on only when somebody lets it.'],
-  refused: ['Paused', 'Would be paused', 'The next tool call is refused, with the reason. The session stays open, and works again after the reset.'],
-  waits: ['Waits', 'Would wait', 'Nobody sits in front of it, so its next tool call simply waits. It goes on by itself after the reset.'],
-  handover: ['Only a handover', 'Only a handover', 'Past the ceiling. It may write down what the next session needs, and nothing else.'],
-  noted: ['Gets a note', 'Would get a note', 'Claude is told that every answer reads all of this again. Nothing is refused.'],
+  still: ['Already stopped by another program', 'Already stopped by another program', 'It goes on only when somebody lets it.'],
+  refused: ['Paused', 'Would be paused', 'The next tool call is refused. The session stays open, and works again when the week restarts.'],
+  waits: ['Waits', 'Would wait', 'Nobody sits in front of it, so its next tool call waits. It goes on by itself when the week restarts.'],
+  handover: ['Past its ceiling', 'Would be past its ceiling', 'It may write down what the next session needs, and nothing else.'],
+  noted: ['Gets a reminder', 'Would get a reminder', 'Claude is told how much it reads again each time. Nothing is refused.'],
   free: ['Goes on', 'Goes on', 'Nothing stands in the way.'],
 }
-const ORDER: readonly Fate[] = ['still', 'refused', 'waits', 'handover', 'noted', 'free']
+const ORDER: readonly Fate[] = ['refused', 'waits', 'handover', 'still', 'noted', 'free']
+/** What an answer reads above this is counted as waste, here and on the page Spending. */
+const FULL = 200_000
 
 type Held = Partial<Record<Gate | 'context_warn' | 'context_stop', number>>
 interface Lines { by: ReadonlyMap<string, Limit>; rules: Rules; was: Rules; held: Held; setHeld: (h: Held) => void; at: Place }
@@ -62,19 +64,22 @@ function WeekPlot({ g, ...lines }: Lines & { g: GuardData }) {
   const days = Array.from({ length: 8 }, (_, i) => { const t = new Date((begin + i * 86_400) * 1000); t.setHours(24, 0, 0, 0); return t.getTime() / 1000 }).filter((t) => t < week.resets_at)
   const beside = apart(GATES.map((x) => y(rules[x] ?? 0) - ROW / 2), ROW, TALL + 24)
   const [save, last] = [g.saving, g.last]
+  const paused = rules.pause !== null && week.percent >= rules.pause
+  const live = g.in_place && g.off === null
+  const top = y(rules.pause ?? 100)
   const does: Record<Gate, string> = {
-    pause: 'No session gets a tool call. All stay open.',
-    warn: `${plural(last[0], 'subagent')} at once, ${last[1]} an hour, on a small model.`,
-    save: `${plural(save[0], 'subagent')} at once, ${save[1]} an hour, on a small model.`,
-    note: 'One message to you. Nothing else changes.',
+    pause: 'All tools refused, sessions stay open',
+    warn: `${plural(last[0], 'subagent')}, ${last[1]} an hour, small model`,
+    save: `${plural(save[0], 'subagent')}, ${save[1]} an hour, small model`,
+    note: 'Only a message to you',
   }
   return (
     <figure className="week">
       <div className="week-plot" ref={plot} style={{ height: TALL }}>
-        {rules.pause !== null && <div className="week-shut" style={{ height: y(rules.pause) }} />}
+        {paused && <div className="week-shut" style={{ height: top, left: `${x(end[0])}%` }}><span style={{ top: top >= 24 ? top / 2 - 11 : top + 5 }}>{live ? 'Paused' : `Would be paused until ${day(week.resets_at)}`}</span></div>}
         {days.map((t) => <i key={t} className="week-day" style={{ left: `${x(t)}%` }}><span>{new Date(t * 1000).toLocaleDateString('en', { weekday: 'short', day: 'numeric' })}</span></i>)}
         <svg viewBox={`0 0 1000 ${TALL}`} preserveAspectRatio="none" aria-hidden="true">
-          <defs><linearGradient id="week-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#f0dc52" stopOpacity=".3" /><stop offset="1" stopColor="#f0dc52" stopOpacity="0" /></linearGradient></defs>
+          <defs><linearGradient id="week-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#e6f3ef" stopOpacity=".2" /><stop offset="1" stopColor="#e6f3ef" stopOpacity="0" /></linearGradient></defs>
           <path d={`${d}V${TALL}H0Z`} fill="url(#week-fill)" />
           <path className="week-glow" d={d} /><path className="week-line" d={d} />
           {then !== null && <path className="week-then" d={`M${x(end[0]) * 10} ${y(end[1])}L${x(then) * 10} ${y(rules[next!]!)}`} />}
@@ -82,9 +87,9 @@ function WeekPlot({ g, ...lines }: Lines & { g: GuardData }) {
         {GATES.map((x) => rules[x] !== null && (
           <div key={x} className={`week-gate ${x}${week.percent >= rules[x] ? ' past' : ''}`} style={{ top: y(rules[x]) }}>{was[x] !== null && was[x] !== rules[x] && <i style={{ top: y(was[x]) - y(rules[x]) }} />}</div>
         ))}
-        <div className={`week-now${x(end[0]) > 78 ? ' left' : ''}`} style={{ left: `${x(end[0])}%`, top: y(end[1]) }}><i /><b>{Math.round(week.percent)}%</b></div>
-        {then === null && x(end[0]) < 74 && <p className="week-left" style={{ left: `${x(end[0])}%` }}><span>{span(week.resets_at - g.now)} to go</span></p>}
-        {then !== null && <p className="week-when" style={{ left: `${Math.min(x(then), 82)}%`, top: y(rules[next!]!) }}>{NAMES[next!]} about {day(then)}</p>}
+        {GATES.map((g) => { const t = rules[g] === null ? null : crossed(curve, rules[g]); return t !== null && <i key={g} className="week-crossed" data-tip={`${rules[g]}% was reached about ${day(half(t))}`} style={{ left: `${x(t)}%`, top: y(rules[g]!) }} /> })}
+        <div className="week-now" style={{ left: `${x(end[0])}%`, top: y(end[1]) }}><i /></div>
+        {then !== null && <p className="week-when" style={{ top: y(rules[next!]!), ...(x(then) > 66 ? { right: 0 } : { left: `${x(then)}%` }) }}>{rules[next!]}% about {day(half(then))}</p>}
       </div>
       <svg className="week-leads" width="40" height={TALL} aria-hidden="true">
         {GATES.map((x, i) => rules[x] !== null && <path key={x} className={x} d={`M0 ${y(rules[x])}C22 ${y(rules[x])} 16 ${beside[i]! + ROW / 2} 40 ${beside[i]! + ROW / 2}`} />)}
@@ -103,7 +108,7 @@ function WeekPlot({ g, ...lines }: Lines & { g: GuardData }) {
           )
         })}
       </ul>
-      <figcaption>{g.read_at === 0 ? 'Reading the logs of this week for the way up to here.' : 'The end of the line is what Claude Code says. The way there is worked out from the logs on this computer.'}</figcaption>
+      <figcaption>{g.read_at === 0 ? 'Reading the logs of this week for the way up to here.' : 'The dot is what Claude Code says. The way there is worked out from the logs on this computer.'}</figcaption>
     </figure>
   )
 }
@@ -122,14 +127,15 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
   return (
     <div className={`watched${acts ? ' acts' : ''}`}>
       <div className="watched-head">
-        <span>Open now</span>
+        <span>Context, read again with every answer</span>
         <div className="watched-rail" ref={plot}>
-          {rules.context_warn !== null && <span style={{ left: x(rules.context_warn) }}><Handle label="Note about a full context" says={`${k(rules.context_warn)} tokens`} plot={plot} range={top} step={10_000} {...line('context_warn', 20_000, rules.context_stop ?? top)}>Note {k(rules.context_warn)}</Handle></span>}
+          {rules.context_warn !== null && <span style={{ left: x(rules.context_warn) }}><Handle label="Reminder of a full context" says={`${k(rules.context_warn)} tokens`} plot={plot} range={top} step={10_000} {...line('context_warn', 20_000, rules.context_stop ?? top)}>Remind {k(rules.context_warn)}</Handle></span>}
           {rules.context_stop !== null && <span style={{ left: x(rules.context_stop) }}><Handle label="Only a handover from here" says={`${k(rules.context_stop)} tokens`} plot={plot} range={top} step={10_000} {...line('context_stop', Math.max(50_000, rules.context_warn ?? 0), top)}>Ceiling {k(rules.context_stop)}</Handle></span>}
         </div>
       </div>
       {groups.map(({ fate, of }) => (
       <section key={fate} className={`watched-group ${fate}`}>
+      <header><h3>{FATES[fate][live ? 0 : 1]}</h3><p>{FATES[fate][2]}</p></header>
       <ul>
         {of.map((s) => {
           const pass = g.passes[s.id]
@@ -140,7 +146,7 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
               <div className="watched-bar" data-tip={s.context ? `Every answer reads ${k(s.context)} tokens again` : 'Not known before its next answer'}>
                 {rules.context_warn !== null && <i className="mark-line" style={{ left: x(rules.context_warn) }} />}{rules.context_stop !== null && <i className="mark-line ceiling" style={{ left: x(rules.context_stop) }} />}
                 {(['context_warn', 'context_stop'] as const).map((c) => was[c] !== null && was[c] !== rules[c] && <i key={c} className="mark-line was" style={{ left: x(was[c]) }} />)}
-                {s.context > 0 ? <><i className={`full${over ? ' over' : ''}`} style={{ width: x(s.context) }} /><b style={{ left: x(s.context) }}>{k(s.context)}</b></> : <small>not known yet</small>}
+                {s.context > 0 ? <><i className="full" style={{ width: x(s.context), '--edge': `${Math.min(100, (FULL / s.context) * 100)}%` } as CSSProperties} /><b style={{ left: x(s.context) }}>{k(s.context)}{over && fate !== 'handover' && <span>, handover only</span>}</b></> : <small>not known yet</small>}
               </div>
               <div className="watched-acts">
                 {pass && fate === 'handover' && <small>{plural(pass.calls, 'call')} left</small>}
@@ -152,7 +158,6 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
           )
         })}
       </ul>
-      <p className="watched-fate" data-tip={of.length < 3 ? FATES[fate][2] : undefined}><b>{FATES[fate][live || fate === 'still' ? 0 : 1]}</b>{of.length >= 3 && <small>{FATES[fate][2]}</small>}</p>
       </section>
       ))}
       {list.length === 0 && <p className="lead">{load.busy && !load.data ? 'Asking Claude Code which sessions are open.' : load.error || 'No session is open here.'}</p>}
@@ -160,36 +165,36 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
   )
 }
 
-/** Puts it in place, and says what goes for it. */
-function PlaceIt({ g, drafts, setDrafts, touched, act }: Pick<ScreenProps, 'drafts' | 'setDrafts'> & { g: GuardData; touched: string; act: (work: () => Promise<unknown>) => void }) {
+/** Puts it in place, and says what goes for it. While that would pause sessions, the calm way is the main one. */
+function PlaceIt({ g, drafts, setDrafts, would, pauses, held, up, act }: Pick<ScreenProps, 'drafts' | 'setDrafts'> & { g: GuardData; /** What it would stop at once. */ would: string; /** The week is past the pause, so every session stops, the open ones and new ones. */ pauses: boolean; /** So many are open and known. */ held: number; /** Moves the pause above where the week is. */ up: { to: number; go: () => void } | null; act: (work: () => Promise<unknown>) => void }) {
   const waits = waitsForPlace(drafts) === 'on'
   const { hooks, jobs, status, off } = g.rival
   const there = hooks.length > 0
   const idle = jobs.filter((j) => !j.runs).length
+  const parts = [...(status ? ['terminal line'] : []), ...(jobs.length ? [plural(jobs.length, 'background job')] : [])]
   const go = () => setDrafts(putInPlace(drafts, g))
+  const calm = <Button key="calm" variant={pauses ? 'primary' : 'quiet'} label="Everything is set up, and it refuses nothing before you switch it on" onClick={() => { act(() => guardOwn({ what: 'off', minutes: 0 })); go() }}>{there ? 'Replace, start switched off' : 'Start switched off'}</Button>
+  const now = <Button key="now" variant={pauses ? 'quiet' : 'primary'} onClick={go}>{there ? 'Replace' : 'Switch it on'}{pauses ? ` and pause ${held || 'all'}` : there ? ' it' : ''}</Button>
   return (
     <section className={`place-it${waits ? ' waits' : ''}`}>
       <div>
-        <h2>{waits ? 'It starts when you press Apply' : there ? 'It takes the place of the guard you have' : 'It is not in place yet'}</h2>
+        <h2>{waits ? 'The new guard starts when you press Apply' : there ? 'Replace your old guard' : 'Switch the guard on'}</h2>
         {there ? (
-          <>
-            <p><b>{hooks.map((h) => refName(h)).join(' and ')}</b>{status && ', its line in the terminal'}{jobs.length > 0 && ` and ${plural(jobs.length, 'background job')}${idle ? (idle === jobs.length ? ' (not running now, back at your next sign-in)' : ` (${idle} not running now)`) : ''}`} {hooks.length + jobs.length + Number(status) > 1 ? 'go' : 'goes'} out in the same version. Undo brings {hooks.length + jobs.length + Number(status) > 1 ? 'them' : 'it'} back, and no file is deleted.</p>
-            {off && <p>Its off switch is on (<code>{off}</code>), so it refuses nothing today. This guard has a switch of its own.</p>}
-          </>
-        ) : <p>It is one hook in Claude Code's settings, called before every tool call. It works with this app closed, and if anything goes wrong in it, the call goes through.</p>}
-        {touched && <p className="place-now"><Icon name="bolt" size={15} />{touched}</p>}
+          <p>{off ? <>The old one is switched off today (<code>{off}</code>). </> : 'The old one is on. '}Its script <b>{hooks.map((h) => refName(h)).join(' and ')}</b>{parts.length > 0 && `, ${parts.join(' and ')}`} {hooks.length + parts.length > 1 ? 'go' : 'goes'} out, and Undo brings {hooks.length + parts.length > 1 ? 'them' : 'it'} back.{idle > 0 && ` The ${idle === 1 ? 'job is' : 'jobs are'} not running now, but would be back at your next sign-in.`}</p>
+        ) : <p>One hook in Claude Code's settings, called before every tool call. It works with this app closed. If anything goes wrong in it, the call goes through.</p>}
+        {would && <p className="place-now"><Icon name="bolt" size={15} />{would} right after Apply.{pauses && up && <Button onClick={up.go}>Move the pause to {up.to}%</Button>}</p>}
       </div>
       <div className="place-acts">
-        {waits ? <Button icon="undo" onClick={() => setDrafts(leaveAsIs(drafts, g))}>Leave it as it is</Button> : <Button variant="primary" onClick={go}>Put it in place</Button>}
-        {!waits && touched && <Button label="Everything is set up, and it refuses nothing before you switch it on" onClick={() => { act(() => guardOwn({ what: 'off', minutes: 0 })); go() }}>In place, but off</Button>}
+        {waits ? <Button icon="undo" onClick={() => setDrafts(leaveAsIs(drafts, g))}>Leave it as it is</Button> : pauses ? [calm, now] : would ? [now, calm] : now}
       </div>
     </section>
   )
 }
 
+export type Aim = 'ceiling' | 'wait'
 const Few = ({ title, children }: { title: string; children: ReactNode }) => <section className="limit"><header><h2>{title}</h2></header>{children}</section>
 
-export function GuardPage({ project, names, drafts, setDrafts, version, guard, one, running }: ScreenProps & { guard: Load<GuardData> }) {
+export function GuardPage({ project, names, drafts, setDrafts, version, guard, one, running, aim, aimed }: ScreenProps & { guard: Load<GuardData>; /** What another page sent the person here for. */ aim: Aim | null; aimed: () => void }) {
   const [scope, setScope] = useState<'all' | 'here'>('all')
   const [held, setHeld] = useState<Held>({})
   const [turn, setTurn] = useState(0)
@@ -209,6 +214,8 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
     work().catch((e: Error) => setTrouble(e.message)).finally(() => { setBusy(false); setTurn((n) => n + 1); guard.retry() })
   }
   const ask = wide.data?.limits.find((l) => l.key === KEY.ask)
+  const ready = Boolean(g && load.data && ask && watched.data)
+  useEffect(() => { if (ready && aim) { document.getElementById(`guard-${aim}`)?.scrollIntoView({ block: aim === 'wait' ? 'center' : 'start' }); aimed() } }, [ready, aim, aimed])
   if (!g || !load.data || !ask) return <main className="limits guard scroll"><header><div><h1>Guard</h1><Reading what="Reading how much of the week is used." load={g ? load : guard} /></div></header></main>
 
   const at: Place = { setup: id, drafts, setDrafts, one: !!one }
@@ -221,7 +228,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
   const fates = new Map(list.map((s) => [s.id, fateOf(s, one ? rules : rulesOf(s, was, rules), percent)]))
   const sorted = [...list].sort((a, b) => ORDER.indexOf(fates.get(a.id)!) - ORDER.indexOf(fates.get(b.id)!) || b.context - a.context)
   const count = (f: Fate) => [...fates.values()].filter((x) => x === f).length
-  const [refused, waiting, ceiling, still] = [count('refused'), count('waits'), count('handover'), count('still')]
+  const [refused, waiting, ceiling] = [count('refused'), count('waits'), count('handover')]
   const off = g.off !== null
   const live = g.in_place && !off
   const paused = stepOf(rules, percent) === 'pause'
@@ -230,7 +237,11 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
     ? [refused && `${plural(refused, 'open session')} ${live ? (refused === 1 ? 'is' : 'are') : 'would be'} paused`, waiting && `${plural(waiting, 'run')} ${live ? (waiting === 1 ? 'waits' : 'wait') : 'would wait'}`]
     : [ceiling && `${plural(ceiling, 'session')} ${would || ''}${live ? (ceiling === 1 ? 'is' : 'are') : 'be'} past the ceiling`]
   const stops = what.filter(Boolean).join(' and ')
-  const title = g.week === null ? 'How full the week is, is not known yet' : live && paused ? `Paused until ${day(g.week.resets_at)}` : `${Math.round(g.week.percent)}% of the week is used`
+  const used = `${Math.round(percent ?? 0)}% used, `
+  const old = !g.in_place && g.rival.hooks.length > 0 && !g.rival.off
+  const title = g.week === null ? 'How full the week is, is not known yet' : used + (live && paused ? `paused until ${day(g.week.resets_at)}` : live ? 'and the guard is on' : g.in_place ? 'and the guard is off' : old ? 'and your old guard is on' : 'and no guard is on')
+  const above = Math.min(99, Math.ceil(percent ?? 0) + 2)
+  const up = above > (percent ?? 0) ? { to: above, go: () => setDrafts(pick(drafts, id, by.get(KEY.pause)!, `=${above}`)) } : null
   const preview = sorted.find((s) => s.busy && s.context > 0) ?? sorted[0]
   const [model, once, hour, wait] = [MODEL, AT_ONCE, KEY.per_hour, KEY.wait].map((x) => by.get(x)!) as [Limit, Limit, Limit, Limit]
   const lineWaits = stateOf(lineOf(g), GLOBAL, drafts)
@@ -242,8 +253,8 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
         <div>
           <h1>{title}</h1>
           <p className="lead">
-            {g.week && <>Read {span(g.now - g.week.read_at)} ago. The week starts again on {day(g.week.resets_at)}, in {span(g.week.resets_at - g.now)}. </>}
-            <b>{live ? (stops ? `${stops}.` : watched.data ? 'Nothing is held back.' : '') : off && g.in_place ? `The guard is off${g.off ? ` until ${day(g.off)}` : ''}, so nothing is stopped.` : 'The guard is not in place, so nothing is stopped.'}</b>
+            {g.week && <>The week restarts {day(g.week.resets_at)}, in {span(g.week.resets_at - g.now)}. This number is {span(g.now - g.week.read_at)} old. </>}
+            {live ? <b>{stops ? `${stops}.` : watched.data ? 'Nothing is held back.' : ''}</b> : g.in_place && g.off ? <b>The guard is on again {day(g.off)}.</b> : null}
             {one && <> These lines are only for <b>{one.name}</b>. The guard follows them from its next call on, without Apply.</>}
           </p>
         </div>
@@ -253,18 +264,17 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
         </div>
       </header>
       {trouble && <p className="guard-trouble" role="alert">{trouble}</p>}
-      {!g.in_place && !one && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} touched={!off && stops ? `As the lines stand, ${stops} right after Apply.${paused ? ' Move the pause up first, or start with it off.' : ''}` : ''} />}
+      {!g.in_place && !one && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} would={off ? '' : stops || (paused ? 'Every session would be paused' : '')} pauses={!off && paused} held={refused + waiting} up={up} />}
 
       {g.week ? <WeekPlot g={g} {...lines} /> : (
         <section className="week-none"><p>Claude Code tells it after the first answer of a session, once the line in the terminal is this one. You can also have it looked up now.</p><Button icon="refresh" disabled={g.asking} onClick={() => act(askWeek)}>{g.asking ? 'Looking it up' : 'Look it up now'}</Button></section>
       )}
       {!one && GATES.some((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined) && <p className="guard-moved">{GATES.filter((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined).map((x) => <span key={x}><b>{NAMES[x]}</b><Stand l={by.get(KEY[x])!} {...at} /></span>)}</p>}
 
-      <section className="limit watched-block">
-        <header><h2>{stops ? `${stops[0]!.toUpperCase()}${stops.slice(1)}` : list.length ? `${live ? 'All' : 'It would let all'} ${plural(list.length, 'open session')} go on` : 'Open sessions'}</h2>
+      <section className="limit watched-block" id="guard-ceiling">
+        <header><h2>{one ? 'This session' : 'Open sessions'}</h2>
           {(['context_warn', 'context_stop'] as const).map((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined && <Stand key={x} l={by.get(KEY[x])!} {...at} />)}
         </header>
-        <p>The bar is what a session reads again with every answer. {ceiling > 0 && !paused ? 'Past the ceiling it may only write a handover.' : 'From the ceiling on, only a handover can be written.'}{still > 0 && ` ${plural(still, 'run stands', 'runs stand')} still already, because another program stopped ${still === 1 ? 'it' : 'them'}.`}</p>
         {one && !list.length && !running.some((r) => r.id === one.id) ? <p>This session is not open. The lines wait for it.</p> : <Sessions g={g} list={sorted} load={watched} fates={fates} act={act} busy={busy} names={names} {...lines} />}
       </section>
 
@@ -277,9 +287,9 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
           <Block l={once} {...at}><p>The same limit as on the page Limits. Claude Code keeps it itself, with or without the guard{one ? ', and only if the session is started with the command below' : ''}.</p><Choice l={once} {...at} /></Block>
           <Block l={model} {...at}><Choice l={model} {...at} /></Block>
         </div>
-        <div>
+        <div id="guard-wait">
           <Block l={wait} {...at}>
-            <p>Whoever waits in short steps wakes up for each, and reads the whole conversation again. A shorter wait is refused, with the advice to wait in one call.</p>
+            <p>Each short wait wakes Claude up, and it reads the whole conversation again. A shorter one is refused, with the advice to wait in one call.</p>
             <Choice l={wait} {...at} />
           </Block>
           {!one && <Few title="Line in the terminal">
@@ -313,4 +323,3 @@ export function stopsNow(g: GuardData | null, open: number, drafts: ScreenProps[
   const already = g.in_place && g.rules.pause !== null && g.week.percent >= g.rules.pause
   return line !== null && g.week.percent >= line && !already && open > 0 ? `${Math.round(g.week.percent)}% of the week is used and the pause stands at ${line}%: ${plural(open, 'open session')} will stop at the next tool call. ` : ''
 }
-export { partsOf }

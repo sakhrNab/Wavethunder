@@ -4,13 +4,13 @@
 .spent-all i:first-child { border-radius: 10px 0 0 10px; } .spent-all i:last-child { border-radius: 0 10px 10px 0; } .spent-all i:only-child { border-radius: 10px; }
 .spending .fine { --of: var(--fine); } .spending .full { --of: var(--full); } .spending .idle { --of: var(--idle-2); }
 .spent-parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 16px; } .spent-parts li { padding-left: 14px; border-left: 4px solid var(--of); }
-.spent-parts b { display: block; font-size: 20px; font-weight: 720; font-stretch: 106%; line-height: 1.25; } .spent-parts small { display: block; max-width: 44ch; font-size: 14px; line-height: 1.4; color: var(--soft); } .spent-parts em { font-style: normal; color: var(--text); }
+.spent-parts b { display: block; font-size: 20px; font-weight: 720; font-stretch: 106%; line-height: 1.25; } .spent-parts small { display: block; max-width: 44ch; font-size: 14px; line-height: 1.4; color: var(--soft); } .spent-parts em { font-style: normal; color: var(--text); } .spent-parts .wt-button { height: 28px; margin: 4px 0 0 -8px; padding: 0 8px; font-size: 14px; }
 .spent { margin-top: 30px; }
 .spent li { display: grid; grid-template-columns: minmax(200px, 290px) minmax(0, 1fr) 132px; gap: 24px; padding: 14px 0 15px; border-top: 1px solid var(--line); }
 .spent-who { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 0 10px; min-width: 0; } .spent-who > b { flex-basis: 100%; font-size: 16px; font-weight: 660; line-height: 1.3; overflow-wrap: anywhere; }
 .spent-who .wt-button { height: 24px; margin-left: -8px; padding: 0 8px; font-size: 13px; font-weight: 500; color: var(--soft); } .spent-who small { font-size: 13px; color: var(--soft); } .spent-who .live { display: inline-flex; align-items: center; gap: 6px; }
 .spent-bar { display: flex; gap: 2px; height: 18px; } .spent-bar i { background: var(--fine); } .spent-bar i.full { background: var(--full); } .spent-bar i.idle { background: var(--idle-2); } .spent-bar i:last-child { border-radius: 0 5px 5px 0; }
-.spent-what p { margin-top: 7px; font-size: 14px; color: var(--soft); } .spent-what p b { color: var(--text); font-weight: 620; }
+.spent-what p { margin-top: 7px; font-size: 14px; color: var(--soft); }
 .spent-size { text-align: right; font-variant-numeric: tabular-nums; } .spent-size b { display: block; font-size: 16px; font-weight: 700; line-height: 1.2; color: var(--idle); } .spent-size small { font-size: 13px; color: var(--soft); }
 .spent-hour { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line-strong); }
 .spent-hour p { font-size: 14px; color: var(--soft); } .spent-hour p b { color: var(--text); font-weight: 640; }

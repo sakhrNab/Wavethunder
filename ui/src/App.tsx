@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Load, type Running, applySetups, useFresh, usePulse, editText, goToVersion, pageFromUrl, redoVersion, saveDraft, undoOnly, undoVersion, useGuard, useReport, useRunning, useSetup, useTimeline } from './api'
 import { AdvicePage } from './Advice'
 import { Grid } from './Grid'
-import { GuardPage, stopsNow } from './Guard'
+import { type Aim, GuardPage, stopsNow } from './Guard'
 import { isGuards } from './rules'
 import { KINDS, type Tab, countOf, kindOf, switchesOf } from './kinds'
 import { LimitsPage } from './Limits'
@@ -143,6 +143,8 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const everywhere = useSetup(GLOBAL, version).data
   const running = useRunning(version)
   const guard = useGuard(version)
+  const [aim, setAim] = useState<Aim | null>(null)
+  const [aimed] = useState(() => () => setAim(null))
   /** Something started loading: then everything is read again by itself, but never while a person's change is on its way. */
   const refresh = () => { if (step !== null || scanning) return false; setVersion((v) => v + 1); again(); return true }
   usePulse(refresh)
@@ -313,8 +315,8 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} sheet={sheet} />}
           {page === 'limits' && <LimitsPage key={`${project.id}.${one.id ?? ''}`} {...screen} />}
           {page === 'advice' && <AdvicePage {...all} busy={busy} />}
-          {page === 'guard' && <GuardPage key={`${project.id}.${one.id ?? ''}`} {...screen} guard={guard} />}
-          {page === 'spending' && <SpendingPage {...all} />}
+          {page === 'guard' && <GuardPage key={`${project.id}.${one.id ?? ''}`} {...screen} guard={guard} aim={aim} aimed={aimed} />}
+          {page === 'spending' && <SpendingPage {...all} toGuard={(x) => { open('guard'); setAim(x) }} />}
           {page === 'news' && <NewsPage {...all} fresh={fresh} list={arrived} busy={busy} again={fresh.retry} toTimeline={() => open('time')} />}
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}
           {target && page !== 'setup' && sheet(target, closeSheet)}

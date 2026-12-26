@@ -138,6 +138,16 @@ export const waitsForPlace = (drafts: Drafts) => drafts[GLOBAL]?.[CALLS]
 export const isGuards = (ref: string) => ref.startsWith('limit:WAVETHUNDER_')
 export const refOf = (x: Line | 'ask' | 'hourly') => refId({ control: 'limit', key: KEY[x] })
 
+/** When the way up passed this line. */
+export function crossed(line: readonly [number, number][], at: number): number | null {
+  const i = line.findIndex(([, p]) => p >= at)
+  if (i < 1) return null
+  const [[t0, p0], [t1, p1]] = [line[i - 1]!, line[i]!]
+  return p1 === p0 ? t1 : t0 + ((at - p0) / (p1 - p0)) * (t1 - t0)
+}
+/** A time that is only an estimate says no more than half hours. */
+export const half = (t: number) => Math.round(t / 1800) * 1800
+
 /** How long until then or since, in the words of a person. */
 export function span(secs: number): string {
   const [m, h] = [Math.round(secs / 60), Math.round(secs / 3600)]

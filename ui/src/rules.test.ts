@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { type GuardData, KEY, type Rules, type Watched, apart, fateOf, leaveAsIs, numberOf, putInPlace, reaches, rulesOf, rulesWith, span, stepOf, tokens, weekCurve } from './rules'
+import { type GuardData, KEY, type Rules, type Watched, apart, fateOf, leaveAsIs, numberOf, putInPlace, reaches, rulesOf, rulesWith, span, stepOf, tokens, weekCurve, crossed, half } from './rules'
 import { type Limit, optionsOf } from './limit'
 import { GLOBAL, refName, sayState } from './model'
 
@@ -63,4 +63,10 @@ test('times and amounts are said in words', () => {
 
 test('a time never says 24 hours beside its days', () => {
   expect([20, 3000, 3 * 3600, 3 * 86_400 - 20, 4 * 86_400 + 3700].map(span)).toEqual(['less than a minute', '50 minutes', '3 hours', '3 days', '4 days and 1 hour'])
+})
+
+test('a line is crossed between two known numbers', () => {
+  const way: [number, number][] = [[0, 0], [100, 50], [200, 50], [300, 90]]
+  expect([25, 50, 70, 95].map((n) => crossed(way, n))).toEqual([50, 100, 250, null])
+  expect(half(3700)).toBe(3600)
 })

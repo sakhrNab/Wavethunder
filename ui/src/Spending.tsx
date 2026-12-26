@@ -2,6 +2,7 @@
 import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
 import { useLimits, useSpent } from './api'
+import type { Aim } from './Guard'
 import { KEY, type Spender, type Why, tokens } from './rules'
 import { Stand } from './Limits'
 import { GLOBAL, k, loads, pick, plural, stateOf } from './model'
@@ -15,15 +16,15 @@ const SHOWN = 8
 
 /** Why it cost so much, from its own numbers. */
 const REASONS: Readonly<Record<Why, (s: Spender) => string>> = {
-  full: (s) => `Every answer read ${k(s.context / s.answers)} again, on average.`,
-  waits: (s) => `Woke up ${plural(s.waits, 'time')} to wait${s.short ? `, ${s.short} of them for less than 4 minutes` : ''}.`,
-  looks: (s) => `Took ${plural(s.looks, 'small look')}, one at a time.`,
-  helpers: (s) => `Started ${plural(s.helpers, 'subagent')}.`,
+  full: (s) => `Reads ${k(s.context / s.answers)} again with every answer.`,
+  waits: (s) => `${plural(s.waits, 'wait')}${s.short ? `, ${s.short === s.waits ? (s.short === 1 ? 'less than' : 'all under') : `${s.short} under`} 4 minutes` : ''}.`,
+  looks: (s) => `${plural(s.looks, 'single small check')}.`,
+  helpers: (s) => `${plural(s.helpers, 'subagent')}.`,
   heavy: (s) => (s.heavy === s.tokens ? 'All on the largest models.' : `${Math.floor((s.heavy / s.tokens) * 100)}% on the largest models.`),
 }
 const share = (n: number, of: number) => { const p = (n / of) * 100; return p > 0 && p < 1 ? 'less than 1%' : `${Math.round(p)}%` }
 
-export function SpendingPage({ projects, names, drafts, setDrafts, version, running, select }: ScreenProps) {
+export function SpendingPage({ projects, names, drafts, setDrafts, version, running, select, toGuard }: ScreenProps & { toGuard: (x: Aim) => void }) {
   const [hours, setHours] = useState<Hours>('24')
   const [all, setAll] = useState(false)
   const load = useSpent(hours)
@@ -40,10 +41,10 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
   const open = new Map(running.map((r) => [r.id, r]))
   const fine = data.tokens - data.wasted
   const full = data.wasted - data.idle
-  const parts: readonly [name: string, n: number, text: ReactNode][] = [
-    ['fine', fine, 'the work itself'],
-    ['full', full, <>read again above 200k of context. <em>Compact earlier, or start fresh with a handover.</em></>],
-    ['idle', data.idle, <>answers that only waited or took a small look. <em>Wait in one call, and look with one command.</em></>],
+  const parts: readonly [name: string, n: number, text: ReactNode, cure: [string, Aim] | null][] = [
+    ['full', full, <>read again above 200k of context. <em>Compact earlier, or start fresh with a handover.</em></>, ['Set the ceiling', 'ceiling']],
+    ['idle', data.idle, <>answers that only waited, or made one small check. <em>Wait in one call, and check with one command.</em></>, ['Set the shortest wait', 'wait']],
+    ['fine', fine, 'the work itself', null],
   ]
   const used = parts.filter(([, n]) => n > 0)
 
@@ -61,7 +62,7 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
           {used.map(([name, n]) => <i key={name} className={name} style={{ flexGrow: n }} />)}
         </div>
       )}
-      <ul className="spent-parts">{used.map(([name, n, text]) => <li key={name} className={name}><b>{tokens(n)}</b><small>{text}</small></li>)}</ul>
+      <ul className="spent-parts">{used.map(([name, n, text, cure]) => <li key={name} className={name}><b>{tokens(n)}</b><small>{text}</small>{cure && <Button variant="bare" onClick={() => toGuard(cure[1])}>{cure[0]}</Button>}</li>)}</ul>
       <ol className="spent">
         {shown.map((s) => {
           const live = open.get(s.session)
@@ -71,13 +72,13 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
               <div className="spent-who">
                 <b>{live?.name || s.title || `Session ${s.session.slice(0, 8)}`}</b>
                 {known ? <Button variant="bare" label={`Choose ${names.get(known.id)} on the left`} onClick={() => select(known.id)}>{names.get(known.id)!}</Button> : <small>Another folder</small>}
-                {live && <small className="live"><i className={`beat${live.busy ? ' busy' : ''}`} />open</small>}
+                {live && <small className="live"><i className={`beat${live.busy ? ' busy' : ''}`} />{live.busy ? 'working' : 'open'}</small>}
               </div>
               <div className="spent-what">
                 <div className="spent-bar" data-tip={`${tokens(s.tokens)} tokens in ${plural(s.answers, 'answer')}, ${tokens(s.wasted)} of them wasted`}>
-                  <i className="fine" style={{ width: `${((s.tokens - s.wasted) / most) * 100}%` }} /><i className="full" style={{ width: `${((s.wasted - s.idle) / most) * 100}%` }} /><i className="idle" style={{ width: `${(s.idle / most) * 100}%` }} />
+                  <i className="full" style={{ width: `${((s.wasted - s.idle) / most) * 100}%` }} /><i className="idle" style={{ width: `${(s.idle / most) * 100}%` }} /><i className="fine" style={{ width: `${((s.tokens - s.wasted) / most) * 100}%` }} />
                 </div>
-                <p>{s.why.map((w, i) => { const text = `${REASONS[w](s)} `; return i ? text : <b key={w}>{text}</b> })}{s.why.length === 0 && (s.wasted > 0 ? 'Only a little could have been saved.' : 'Nothing to save here.')}</p>
+                <p>{s.why.map((w) => REASONS[w](s)).join(' ')}{s.why.length === 0 && (s.wasted > 0 ? 'Only a little could have been saved.' : 'Nothing to save here.')}</p>
               </div>
               <p className="spent-size"><b>{tokens(s.wasted)}</b><small>of {tokens(s.tokens)}</small></p>
             </li>
