@@ -21,7 +21,7 @@ from smoke import ROOT, App, put
 from smoke_guard import week
 
 CLAUDE = os.environ.get('WAVETHUNDER_CLAUDE') or shutil.which('claude')
-KEY = 'sk-ant-api03-invented-key-for-a-server-on-this-computer'
+KEY = 'an-invented-key-for-a-server-on-this-computer'
 MODEL = 'claude-opus-5-6[1m]'
 
 
