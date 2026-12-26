@@ -18,7 +18,7 @@ use std::{
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// One open session. `project` is missing when it runs in a folder the last scan did not list.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Running {
     pub id: String,
     pub project: Option<String>,

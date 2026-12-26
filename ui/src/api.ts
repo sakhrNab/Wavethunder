@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { GuardData, Spent, Watched } from './rules'
 import type { Limits } from './limit'
 import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
 import type { Own } from './alone'
@@ -112,15 +113,53 @@ export function useAdvice(id: string, version: number): Load<AdviceState> {
 /** One session that is open right now. */
 export interface Running { id: string; project: string | null; name: string; busy: boolean; started_at: number }
 const BEAT = 15_000
-/** Asked again every quarter minute while the window is looked at. The list only changes when something in it did. */
-export function useRunning(version: number): readonly Running[] {
+/** Goes up every quarter minute while the window is looked at. */
+function useBeat(): number {
   const [beat, setBeat] = useState(0)
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) setBeat((n) => n + 1) }, BEAT)
     return () => clearInterval(t)
   }, [])
+  return beat
+}
+/** Asked again every quarter minute while the window is looked at. The list only changes when something in it did. */
+export function useRunning(version: number): readonly Running[] {
+  const beat = useBeat()
   const text = JSON.stringify(useLoad<Running[]>('/api/running', `${version}b${beat}`).data ?? [])
   return useMemo(() => JSON.parse(text) as Running[], [text])
+}
+
+/** The week and the guard. Asked again and again, faster while Claude Code looks the number up or the logs are read. */
+export function useGuard(version: number): Load<GuardData> {
+  const beat = useBeat()
+  const [soon, setSoon] = useState(0)
+  const load = useLoad<GuardData>('/api/guard?', `${version}.${beat}.${soon}`)
+  const waiting = Boolean(load.data && (load.data.asking || load.data.read_at === 0))
+  useEffect(() => {
+    if (!waiting || load.busy) return
+    const t = setTimeout(() => setSoon((n) => n + 1), 2000)
+    return () => clearTimeout(t)
+  }, [waiting, load.busy, soon])
+  return load
+}
+/** Every open session as the guard sees it. */
+export const useWatched = (turn: string) => useLoad<Watched[]>('/api/watched', `${turn}.${useBeat()}`)
+/** What only a person decides: off for so many minutes (`0`: until it is switched on, `null`: on), who goes first, a few more calls. */
+export const guardOwn = (body: { what: 'off'; minutes: number | null } | { what: 'first'; session: string | null } | { what: 'pass'; session: string; calls: number }) => call<unknown>('/api/guard-own', body)
+export const askWeek = () => call<unknown>('/api/guard-ask', {})
+export const wakeRun = (session: string) => call<unknown>('/api/guard-wake', { session })
+/** What every session used in so many hours. */
+export function useSpent(hours: string): Load<Spent> {
+  const beat = useBeat()
+  const [soon, setSoon] = useState(0)
+  const load = useLoad<Spent>(`/api/spend?${hours}`, `${beat}.${soon}`)
+  const reading = load.data?.read_at === 0
+  useEffect(() => {
+    if (!reading || load.busy) return
+    const t = setTimeout(() => setSoon((n) => n + 1), 1500)
+    return () => clearTimeout(t)
+  }, [reading, load.busy, soon])
+  return load
 }
 
 /** Not more often than this, or a busy computer would only read logs. */

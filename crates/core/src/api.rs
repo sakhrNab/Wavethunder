@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 use crate::{
     Project, Report,
@@ -15,7 +16,7 @@ use crate::{
     controls::{Ref, State, main_folder, settings_root},
     kept::Known,
     news,
-    running::running,
+    running::{Running, running},
     scan::scan_again,
     spend::Spending,
     store::{Change, Store},
@@ -42,6 +43,8 @@ pub struct Api {
     spending: Spending,
     /// When the hour was last spoken about.
     word: i64,
+    /// The open sessions and when Claude Code was asked for them. That takes it a moment, and two pages want to know.
+    open: Mutex<(i64, Vec<Running>)>,
 }
 
 type Reply = Result<Value, String>;
@@ -75,7 +78,7 @@ impl Api {
         }
         guard::tidy(&data);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, spending: Spending::default(), word: now(), home, data, store })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, spending: Spending::default(), word: now(), open: Mutex::default(), home, data, store })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -109,7 +112,7 @@ impl Api {
             ("/api/guard", id) => self.guard(id),
             ("/api/watched", _) => self.watched(),
             ("/api/spend", hours) => self.spend(hours),
-            ("/api/running", _) => value(running(&self.home, &self.last.projects)),
+            ("/api/running", _) => value(self.open()),
             ("/api/pulse", _) => self.pulse(),
             ("/api/news", _) => self.news(),
             ("/api/past", id) => self.project(id).and_then(|p| p.map(|p| p.id.clone()).ok_or_else(|| "Which project?".into())).and_then(|id| {
@@ -139,14 +142,15 @@ impl Api {
     /// The week, the numbers in force, what only a person can do, and whether another guard is there.
     fn guard(&self, id: &str) -> Reply {
         let l = layers(&self.home, &self.setup(id)?);
-        let (at, person) = (now(), guard::person(&self.data));
+        let (at, person, user) = (now(), guard::person(&self.data), layers(&self.home, "").user);
         let week = week::now(&self.home, &self.data, at);
         self.spending.read_on(&self.home, &self.data, 300);
         let begins = week.as_ref().map_or(at - 7 * 86_400, |w| w.resets_at - 7 * 86_400);
         Ok(json!({
             "now": at,
             "in_place": guard::in_place(&self.home),
-            "status": guard::status_is_ours(&layers(&self.home, "").user),
+            "status": guard::status_is_ours(&user),
+            "other_line": !user["statusLine"].is_null() && !guard::status_is_ours(&user),
             "rules": guard::Rules::of(&l, &Value::Null),
             "saving": guard::SAVING,
             "last": guard::LAST,
@@ -163,11 +167,23 @@ impl Api {
         }))
     }
 
+    fn open(&self) -> Vec<Running> {
+        const FRESH: i64 = 8;
+        let mut o = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if now() - o.0 > FRESH {
+            let list = running(&self.home, &self.last.projects);
+            *o = (now(), list);
+        }
+        o.1.clone()
+    }
+
     /// Every open session as the guard sees it.
     fn watched(&self) -> Reply {
-        let open = running(&self.home, &self.last.projects);
+        let open = self.open();
+        let at = now();
+        let (week, off) = (week::now(&self.home, &self.data, at), guard::person(&self.data).is_off(at));
         let stopped = rival::stopped(&open.iter().map(|r| r.pid).collect::<Vec<_>>());
-        let one = |r: &crate::running::Running| {
+        let one = |r: &Running| {
             let mut v = serde_json::to_value(r).unwrap_or_default();
             let log = own::log(&self.home, &r.id).unwrap_or_default();
             let cwd = self.last.projects.iter().find(|p| Some(&p.id) == r.project.as_ref()).map(|p| p.cwd.clone()).unwrap_or_default();
@@ -180,7 +196,9 @@ impl Api {
             v["alone"] = json!(rival::is_run(&self.home, r.pid));
             v["stopped"] = json!(stopped.contains(&r.pid));
             v["held"] = json!(guard::held(&self.data, &r.id));
-            v["rules"] = json!(guard::Rules::for_session(&self.home, &self.data, &cwd, &r.id));
+            let rules = guard::Rules::for_session(&self.home, &self.data, &cwd, &r.id);
+            v["line"] = json!(week::parts(week.as_ref(), at, &rules, off, true, context, helpers));
+            v["rules"] = json!(rules);
             v
         };
         Ok(open.iter().map(one).collect())
@@ -242,7 +260,7 @@ impl Api {
 
     /// Lets a run go on that another program stopped. Only that, and only a run without a person.
     fn wake(&self, session: &str) -> Reply {
-        let r = running(&self.home, &self.last.projects).into_iter().find(|r| r.id == session).ok_or("That run has ended.")?;
+        let r = self.open().into_iter().find(|r| r.id == session).ok_or("That run has ended.")?;
         if !rival::is_run(&self.home, r.pid) {
             return Err("Only a run without a person can be woken from here.".into());
         }

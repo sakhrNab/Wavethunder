@@ -24,6 +24,9 @@ const REACH: Record<Ref['control'], [thing: string, when: string]> = {
   server: ['Connectors and servers', 'from their next start'],
   mcpjson: ['Connectors and servers', 'from their next start'],
   limit: ['Limits', 'most likely at once'],
+  guard: ['The usage guard', 'at once'],
+  hook: ['Hooks', 'at once'],
+  job: ['Background jobs', 'at once'],
 }
 /** One short sentence for each kind of thing in these choices. */
 export const reachText = (refs: readonly string[]) => [...new Set(refs.map((r) => REACH[parseRef(r).control].join(' ')))].join('. ')

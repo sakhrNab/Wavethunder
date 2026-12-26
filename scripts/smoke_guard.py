@@ -25,6 +25,9 @@ d=$(dirname "$0")/jobs
 echo "$@" >> "$d/asked"
 case "$1" in
   print) [ -f "$d/on" ] ;;
+  print-disabled) [ -f "$d/off" ] && echo '  "com.example.watch-week" => disabled'; true ;;
+  disable) touch "$d/off" ;;
+  enable) rm -f "$d/off" ;;
   bootout) rm "$d/on" ;;
   bootstrap) touch "$d/on" ;;
 esac

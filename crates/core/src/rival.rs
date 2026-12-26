@@ -23,6 +23,8 @@ pub struct Part {
     /// What a person knows it by: the name of its script, or of the job.
     pub name: String,
     pub own: State,
+    /// It works at this moment. A job may also be waiting for the next sign-in.
+    pub runs: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -84,7 +86,7 @@ pub fn find(home: &Path) -> Rival {
         }
         out.off = out.off.or_else(|| off_switch(&text(&script), home).map(|p| p.strip_prefix(home).map_or_else(|_| p.clone(), |r| Path::new("~").join(r)).to_string_lossy().into_owned()));
         places.insert(belongs(&script));
-        out.hooks.push(Part { control: Control::Hook, key: name, name: script.file_name().unwrap_or_default().to_string_lossy().into_owned(), own: State::On });
+        out.hooks.push(Part { control: Control::Hook, key: name, name: script.file_name().unwrap_or_default().to_string_lossy().into_owned(), own: State::On, runs: true });
     }
     let mine = |c: &str| files(c, home).iter().any(|f| places.iter().any(|p| f.starts_with(p)));
     out.status = !status_is_ours(&user) && user["statusLine"]["command"].as_str().is_some_and(mine);
@@ -94,7 +96,7 @@ pub fn find(home: &Path) -> Rival {
     for (label, file) in agents(home) {
         let what = text(&file);
         if places.iter().any(|p| what.contains(&*p.to_string_lossy())) {
-            out.jobs.push(Part { control: Control::Job, name: label.clone(), own: job(home, &label), key: label });
+            out.jobs.push(Part { control: Control::Job, name: label.clone(), own: job(home, &label), runs: runs(home, &label), key: label });
         }
     }
     out
@@ -118,10 +120,12 @@ fn agents(home: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-fn launchctl(args: &[&str]) -> bool {
+/// What it said, if all went well.
+fn launchctl(args: &[&str]) -> Option<String> {
     // For tests, which may never touch the jobs of the real system.
     let program = env::var_os("WAVETHUNDER_LAUNCHCTL").unwrap_or_else(|| "/bin/launchctl".into());
-    Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    let out = Command::new(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn domain(home: &Path) -> String {
@@ -132,9 +136,18 @@ fn domain(home: &Path) -> String {
     format!("gui/{id}")
 }
 
-/// Whether the system runs this job.
+/// Whether the system has this job at work now.
+fn runs(home: &Path, label: &str) -> bool {
+    cfg!(target_os = "macos") && launchctl(&["print", &format!("{}/{label}", domain(home))]).is_some()
+}
+
+/// One that does not run comes back with the next sign-in, unless it is switched off for good.
 pub fn job(home: &Path, label: &str) -> State {
-    if cfg!(target_os = "macos") && launchctl(&["print", &format!("{}/{label}", domain(home))]) { State::On } else { State::Off }
+    if !cfg!(target_os = "macos") {
+        return State::Off;
+    }
+    let off = || launchctl(&["print-disabled", &domain(home)]).is_some_and(|t| t.lines().any(|l| l.contains(&format!("\"{label}\"")) && (l.contains("disabled") || l.contains("true"))));
+    if runs(home, label) || !off() { State::On } else { State::Off }
 }
 
 /// Stops a job for good, or starts it again. Its file stays where it is.

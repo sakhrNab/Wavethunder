@@ -1,7 +1,7 @@
 /** The limits Claude Code can be given, and what past sessions really did. */
-import { type Drafts, GLOBAL, SPARE, type State, type Switch, above, amount, k, ownState, refId, sayState, stateOf } from './model'
+import { type Drafts, GLOBAL, LIMITS, SPARE, type State, type Switch, above, amount, k, ownState, refId, sayState, stateOf } from './model'
 
-export interface Limit extends Switch { kind: 'number' | 'model' | 'flag'; least?: number; most?: number; /** What Claude Code does by itself, where that is one number. */ usual: number | null }
+export interface Limit extends Switch { kind: 'number' | 'model' | 'flag'; least?: number; most?: number; /** What Claude Code does by itself, or our guard, where that is one number. */ usual: number | null; /** It can be switched off. */ off?: boolean }
 /** One past session: how full it got, how often it was compacted, and its subagents. */
 export interface Did { id: string; at: number; peak: number; compactions: number; helpers: number; together: number; layers: number }
 export interface Limits { limits: Limit[]; /** Sizes saved for one model with /autocompact. They come first. */ saved: [model: string, window: number][]; /** Settings found that decide about compacting before the limit does. */ first: string[]; past: { sessions: Did[]; models: Record<string, number> } }
@@ -28,6 +28,8 @@ const PRESETS: Readonly<Record<string, readonly number[]>> = {
   [LAYERS]: [1, 2],
   [COMMAND]: [10_000, 60_000, 128_000],
   [ANSWER]: [10_000, 50_000, 100_000],
+  WAVETHUNDER_HELPERS_PER_HOUR: [4, 8, 12, 20],
+  WAVETHUNDER_SHORTEST_WAIT: [60, 120, 240, 480],
 }
 
 /** A person thinks of the size at which Claude Code compacts. Its setting is the whole room, some of which stays free. */
@@ -44,15 +46,18 @@ export const usualOf = (l: Limit) => (l.usual === null ? null : fromSetting(l.ke
 /** What is set here, or what holds when nothing is. */
 export const valueOf = (l: Limit, setup: string, drafts: Drafts): number | null => fromSetting(l.key, stateOf(l, setup, drafts)) ?? usualOf(l)
 
-const bare = (key: string, s: State) => { const n = fromSetting(key, s); return n === null ? sayState({ control: 'limit', key }, s) : k(n) }
+const bare = (key: string, s: State) => {
+  if (key === 'WAVETHUNDER_SHORTEST_WAIT' && amount(s) !== null) return LIMITS[key]!.say(amount(s)!)
+  const n = fromSetting(key, s); return n === null ? sayState({ control: 'limit', key }, s) : k(n) }
 /** The buttons of one limit: first to leave it alone, then the usual values, and one of its own where that is none of them. */
 export function optionsOf(l: Limit, setup: string, drafts: Drafts, one: boolean): { value: string; label: string }[] {
   const up = above(l, setup, drafts)
   const own = ownState(l, setup, drafts)
-  const alone = up !== 'inherit' ? `${one ? 'Project' : l.shared ? 'Team' : 'Global'}: ${bare(l.key, up)}` : l.usual !== null ? `Default: ${k(usualOf(l)!)}` : 'Claude decides'
+  const alone = up !== 'inherit' ? `${one ? 'Project' : l.shared ? 'Team' : 'Global'}: ${bare(l.key, up)}` : l.usual !== null ? `${l.off ? 'Usual' : 'Default'}: ${bare(l.key, toSetting(l.key, usualOf(l)!))}` : 'Claude decides'
   const values: State[] = l.kind === 'model' ? MODELS.map((m): State => `=${m}`) : (PRESETS[l.key] ?? []).map((n) => toSetting(l.key, n))
   // Not twice: what holds anyway is the first button.
   const list = values.filter((v) => v === own || (v !== up && !(up === 'inherit' && l.usual !== null && amount(v) === l.usual)))
+  if (l.off && up !== 'off') list.push('off')
   if (own !== 'inherit' && !list.includes(own)) { list.push(own); list.sort((a, b) => (amount(a) ?? 0) - (amount(b) ?? 0)) }
   return [{ value: 'inherit', label: alone }, ...list.map((v) => ({ value: v, label: bare(l.key, v) }))]
 }

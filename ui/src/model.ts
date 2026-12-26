@@ -7,7 +7,7 @@ export type When = 'startup' | 'message' | 'tool'
 export type Named = 'inherit' | 'on' | 'name' | 'manual' | 'off' | 'other'
 /** A limit is set to a value instead: `=150000` or `=haiku`. `other` is one written by hand that is no known value. */
 export type State = Named | `=${string}`
-export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent' | 'limit'
+export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent' | 'limit' | 'guard' | 'hook' | 'job'
 export interface Ref { control: Control; key: string }
 export interface Switch extends Ref { own: State; inherited: State; shared: boolean; choices: State[] }
 export const refId = (r: Ref) => `${r.control}:${r.key}`
@@ -20,7 +20,7 @@ export const GLOBAL = ''
 export const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent']
 
 /** What Claude Code does where nobody set anything. */
-export const unset = (c: Control): State => (c === 'plugin' ? 'off' : c === 'limit' ? 'inherit' : 'on')
+export const unset = (c: Control): State => (c === 'limit' ? 'inherit' : ['plugin', 'guard', 'hook', 'job'].includes(c) ? 'off' : 'on')
 
 /** What applies in a setup when it says nothing itself, counting a waiting global choice. */
 export function above(s: Switch, setup: string, drafts: Drafts): State {
@@ -481,7 +481,7 @@ export interface Setup {
 /** Claude Code keeps this much of the conversation's room free for its summary, whatever the room is. Measured on
  *  2.1.358 with two sizes, and the sessions here that ran full stop at the same distance. */
 export const SPARE = 33_000
-interface Named1 { name: string; /** How a value reads. */ say: (n: number) => string }
+interface Named1 { name: string; /** How a value reads. */ say: (n: number) => string; /** A number of our own guard, where nobody else decides. `null`: a switch that is off. */ usual?: number | null }
 /** The limits of Claude Code this app sets, in words. */
 export const LIMITS: Readonly<Record<string, Named1>> = {
   autoCompactWindow: { name: 'Compact at', say: (n) => `${k(n - SPARE)} tokens` },
@@ -491,6 +491,16 @@ export const LIMITS: Readonly<Record<string, Named1>> = {
   CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: { name: 'Subagents that start subagents', say: (n) => (n === 1 ? 'only Claude starts them' : plural(n, 'layer')) },
   bashOutputMaxChars: { name: 'Longest command output', say: (n) => `${k(n)} characters` },
   MAX_MCP_OUTPUT_TOKENS: { name: 'Longest connector answer', say: (n) => `${k(n)} tokens` },
+  WAVETHUNDER_WEEK_NOTE: { name: 'First note about the week', say: (n) => `at ${n}%`, usual: 60 },
+  WAVETHUNDER_WEEK_SAVE: { name: 'Save the rest of the week', say: (n) => `at ${n}%`, usual: 70 },
+  WAVETHUNDER_WEEK_WARN: { name: 'Last warning about the week', say: (n) => `at ${n}%`, usual: 85 },
+  WAVETHUNDER_WEEK_PAUSE: { name: 'Pause every session', say: (n) => `at ${n}%`, usual: 90 },
+  WAVETHUNDER_CONTEXT_WARN: { name: 'Note about a full context', say: (n) => `at ${k(n)}`, usual: 200_000 },
+  WAVETHUNDER_CONTEXT_STOP: { name: 'Only a handover', say: (n) => `at ${k(n)}`, usual: 400_000 },
+  WAVETHUNDER_HELPERS_PER_HOUR: { name: 'New subagents in an hour', say: (n) => `at most ${n}`, usual: 8 },
+  WAVETHUNDER_SHORTEST_WAIT: { name: 'Shortest wait', say: (n) => (n % 60 ? `${n} seconds` : plural(n / 60, 'minute')), usual: 240 },
+  WAVETHUNDER_ASK_FOR_WEEK: { name: 'Look the week up', say: String, usual: null },
+  WAVETHUNDER_HOURLY_NOTE: { name: 'Word of the hour', say: String, usual: null },
 }
 /** The number behind a limit's state, if it is one. */
 export const amount = (s: State): number | null => (/^=\d+$/.test(s) ? Number(s.slice(1)) : null)
@@ -503,19 +513,26 @@ export function refName(r: Ref): string {
   if (r.control === 'plugin') return `${r.key.split('@')[0]} plugin`
   if (r.control === 'limit') return LIMITS[r.key]?.name ?? r.key
   if (r.control === 'instructions') return r.key.split('/').slice(-2).join('/')
+  if (r.control === 'guard') return r.key === 'status' ? 'Week and context in the terminal' : 'Usage guard'
+  // The script says more than the program that runs it.
+  if (r.control === 'hook') return (r.key.split(/\s+/).find((w) => /\.\w+["']?$/.test(w)) ?? r.key).replace(/["']/g, '').split('/').at(-1)!
+  if (r.control === 'job') return `Background job ${r.key.split('.').at(-1)}`
   return r.key.replace(/^claude\.ai /, '').replace(/ MCP$/, '')
 }
 const STATE_LABEL: Record<Named, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off', other: 'Set by hand' }
 /** A state in words. A limit without one is left to Claude Code. */
 export function sayState(r: Ref, s: State): string {
-  if (r.control === 'limit' && s === 'inherit') return r.key.endsWith('_FORCE') ? STATE_LABEL.off : DECIDES
+  if (r.control === 'limit' && s === 'inherit') {
+    const l = LIMITS[r.key]
+    return r.key.endsWith('_FORCE') || l?.usual === null ? STATE_LABEL.off : l?.usual ? `As usual, ${l.say(l.usual)}` : DECIDES
+  }
   if (!s.startsWith('=')) return STATE_LABEL[s as Named]
   const n = amount(s)
   return n === null ? s.slice(1, 2).toUpperCase() + s.slice(2) : (LIMITS[r.key]?.say(n) ?? String(n))
 }
 
 /** The same, said for a place: a project without a setting follows global. */
-export const stateWord = (setup: string | null, r: Ref, s: State) => (s !== 'inherit' ? sayState(r, s) : setup !== GLOBAL ? 'Follows global' : r.control === 'limit' ? DECIDES : 'Not set')
+export const stateWord = (setup: string | null, r: Ref, s: State) => (s !== 'inherit' ? sayState(r, s) : setup !== GLOBAL ? 'Follows global' : r.control === 'limit' ? sayState(r, s) : r.control === 'guard' ? 'Not in place' : 'Not set')
 
 const KNOWN_FILE = /^(CLAUDE|AGENTS|MEMORY)(\.local)?\.md$/
 /** A file is known by its words, not by its ending: `feedback_ask_first` is "Ask first". */

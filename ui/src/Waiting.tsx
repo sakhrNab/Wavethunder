@@ -19,6 +19,8 @@ interface Props {
   /** Folders of the same repository as this project. They share its setup. */
   shared: { id: string; with: string[] }
   running: readonly Running[]
+  /** What the guard would stop right after Apply. */
+  stops: string
   busy: boolean
   notice: Notice | null
   clearNotice: () => void
@@ -27,7 +29,7 @@ interface Props {
   apply: (setups: string[]) => void
 }
 
-export function Waiting({ drafts, projects, names, about, running, shared, busy, notice, clearNotice, forget, apply }: Props) {
+export function Waiting({ drafts, projects, names, about, running, stops, shared, busy, notice, clearNotice, forget, apply }: Props) {
   const [open, setOpen] = useState(false)
   const [close] = useState(() => () => setOpen(false))
   const root = useDismiss(open, close)
@@ -77,7 +79,7 @@ export function Waiting({ drafts, projects, names, about, running, shared, busy,
       )}
       <p>
         <b>{plural(count, 'choice')} waiting in {where}</b>
-        {!aside && <span className={notice?.problems.length ? 'trouble' : ''}>{notice?.problems.length ? notice.problems.join(' ') : `${effect}Claude Code runs as before until you apply.${touched(running, setups.map(([id]) => id)).length ? ` ${plural(touched(running, setups.map(([id]) => id)).length, 'open session')} there, see Review.` : ''}`}</span>}
+        {!aside && <span className={notice?.problems.length ? 'trouble' : ''}>{notice?.problems.length ? notice.problems.join(' ') : `${stops}${effect}Claude Code runs as before until you apply.${touched(running, setups.map(([id]) => id)).length ? ` ${plural(touched(running, setups.map(([id]) => id)).length, 'open session')} there, see Review.` : ''}`}</span>}
       </p>
       {!aside && <Button disabled={busy} onClick={() => forget(null)}>Forget</Button>}
       <Button variant={aside ? 'bare' : 'quiet'} expanded={open} onClick={() => setOpen(!open)}>Review</Button>
