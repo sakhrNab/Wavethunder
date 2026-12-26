@@ -48,6 +48,50 @@ fn files(command: &str, home: &Path) -> Vec<PathBuf> {
     long.split_whitespace().map(word).filter(|p| p.is_absolute() && p.is_file()).collect()
 }
 
+/// The words of a command as a shell would take them apart, as far as quotes go.
+fn words(command: &str) -> Vec<String> {
+    let (mut out, mut word, mut open) = (Vec::new(), String::new(), None);
+    for c in command.chars() {
+        match (open, c) {
+            (Some(q), _) if q == c => open = None,
+            (None, '"' | '\'') => open = Some(c),
+            (None, _) if c.is_whitespace() => out.push(std::mem::take(&mut word)),
+            _ => word.push(c),
+        }
+    }
+    out.push(word);
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+const RUNNERS: [&str; 10] = ["python", "node", "bash", "zsh", "sh", "ruby", "perl", "deno", "bun", "env"];
+
+/// The script a hook runs, if it is not there any more. Claude Code takes the error of such a hook as a no to every call.
+pub fn gone(hook: &Value, home: &Path) -> Option<PathBuf> {
+    let h = home.to_string_lossy();
+    let command = hook["command"].as_str()?;
+    // With arguments of its own the command is one program, spaces and all.
+    let all = match hook["args"].as_array() {
+        Some(args) => std::iter::once(command).chain(args.iter().filter_map(Value::as_str)).map(str::to_string).collect(),
+        None => words(command),
+    };
+    for w in all {
+        let long = w.replace("${HOME}", &h).replace("$HOME", &h);
+        let p = long.strip_prefix("~/").map_or_else(|| PathBuf::from(&long), |r| home.join(r));
+        if !p.is_absolute() {
+            continue;
+        }
+        if !p.exists() {
+            return Some(p);
+        }
+        // What comes after the script is its own business.
+        if !p.file_name().is_some_and(|n| RUNNERS.iter().any(|r| n.to_string_lossy().starts_with(r))) || p.extension().is_some() {
+            return None;
+        }
+    }
+    None
+}
+
 fn text(p: &Path) -> String {
     let small = fs::metadata(p).is_ok_and(|m| m.len() < TEXT_LIMIT);
     small.then(|| fs::read_to_string(p).ok()).flatten().unwrap_or_default()
@@ -201,6 +245,24 @@ pub fn is_run(home: &Path, pid: i64) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_hook_without_its_script_is_noticed() {
+        let home = env::temp_dir().join(format!("wavethunder gone-{}", std::process::id()));
+        fs::create_dir_all(home.join("my tools")).unwrap();
+        fs::write(home.join("my tools/there.py"), "").unwrap();
+        let of = |c: &str| gone(&json!({"command": c}), &home).map(|p| p.strip_prefix(&home).unwrap().to_string_lossy().into_owned());
+        for fine in ["python3 \"$HOME/my tools/there.py\"", "/bin/sh '~/my tools/there.py' --log ~/not-yet.log", "\"$HOME/my tools/there.py\" ~/not-yet.log", "echo hello", "$CLAUDE_PROJECT_DIR/x.sh", ""] {
+            assert_eq!(of(fine), None, "{fine}");
+        }
+        for (c, p) in [("python3 $HOME/old.py", "old.py"), ("/bin/sh -e ~/old.sh", "old.sh"), ("\"${HOME}/my tools/old\" guard", "my tools/old")] {
+            assert_eq!(of(c).as_deref(), Some(p), "{c}");
+        }
+        let split = json!({"command": home.join("my tools/there.py"), "args": ["/not/there"]});
+        assert_eq!(gone(&split, &home), None);
+        assert!(gone(&json!({"command": home.join("my tools/old"), "args": ["guard"]}), &home).is_some());
+        fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn a_guard_is_known_by_what_it_does() {

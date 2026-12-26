@@ -527,6 +527,10 @@ pub struct Old {
 }
 
 impl Old {
+    /// The hooks that would be put back.
+    pub fn hooks(&self) -> impl Iterator<Item = &Value> {
+        self.value.iter().filter_map(Value::as_array).flatten().map(|p| &p["hook"])
+    }
     /// For a hook its place does not count: someone may have added another one before it.
     pub fn same(&self, other: &Old) -> bool {
         let bare = |o: &Old| o.value.as_ref().map(|v| v.as_array().filter(|a| a.iter().all(|x| x["frame"].is_object())).map_or_else(|| v.clone(), |a| a.iter().map(|x| json!([x["event"], x["frame"], x["hook"]])).collect()));

@@ -148,6 +148,12 @@ fn write_ops(home: &Path, data: &Path, setup: &str, ops: &[Op], out: &mut Wrote,
         out.hard.push(e);
         return;
     }
+    // The other way round for a hook that would come back: without its script it would stop every session.
+    let back = ops.iter().filter(|o| o.what.control == Control::Hook && o.to == State::On).filter_map(|o| o.raw.as_ref());
+    if let Some(p) = back.flat_map(Old::hooks).find_map(|h| rival::gone(h, home)) {
+        out.hard.push(format!("{} is gone. Its hook was not put back, because Claude Code would then refuse every call.", p.display()));
+        return;
+    }
     let l = layers(home, setup);
     let mut written = Vec::new();
     let mut items = Vec::new();

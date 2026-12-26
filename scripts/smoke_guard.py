@@ -179,8 +179,14 @@ def main():
         step('says what was wasted, and why', top['wasted'] == 340_000 and top['idle'] == 120_000 and top['waits'] == 1 and top['why'] == ['full'] and sp['sessions'][0] is top)
         said = json.dumps(g['said'])
         step('notes when and which rule, never what the call was', '"rule": "week"' in said and 'echo x' not in said and 'HANDOVER' not in said)
-        for _ in range(2):
-            out = app.call('/api/undo', {'here': app.call('/api/report')['here']})
+        undo = lambda: app.call('/api/undo', {'here': app.call('/api/report')['here']})
+        undo()
+        # Its script was deleted meanwhile. A hook without one would make Claude Code refuse every call.
+        ours, script = settings.read_text(), home / 'tools/watch/guard.py'
+        script.rename(script.with_suffix('.away'))
+        step('undo does not bring back a hook whose script is gone', undo() == 422 and settings.read_text() == ours and not (tools / 'jobs/on').exists())
+        script.with_suffix('.away').rename(script)
+        out = undo()
         step('undo brings the older guard back, with its jobs', settings.read_text().strip() == before.strip() and (tools / 'jobs/on').exists() and not out['problems'])
     finally:
         app.stop()
