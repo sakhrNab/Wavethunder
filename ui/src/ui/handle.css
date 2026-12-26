@@ -1,0 +1,6 @@
+/* Pale where a usual number stands, yellow where a person set it: the same as the wall of the limits. */
+.handle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--lit); color: var(--ground); cursor: ew-resize; touch-action: none; user-select: none; }
+.handle i { width: 6px; height: 12px; border-inline: 2px solid currentColor; opacity: .6; }
+.handle.up { cursor: ns-resize; } .handle.up i { width: 12px; height: 6px; border-inline: 0; border-block: 2px solid currentColor; }
+.handle.mine { background: var(--accent); color: var(--on-accent); }
+.handle:hover { box-shadow: 0 0 0 3px rgb(207 224 223 / .22); } .handle.mine:hover { box-shadow: 0 0 0 3px rgb(240 220 82 / .22); }

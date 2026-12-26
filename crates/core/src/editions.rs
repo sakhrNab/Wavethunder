@@ -34,6 +34,8 @@ pub const FEATURES: &[Feature] = &[
     feature("timeline", "Timeline of what was on, where", Edition::Free, true),
     feature("day", "Any day before, and back to how it was", Edition::Free, true),
     feature("news", "Tells you when something new starts loading", Edition::Free, true),
+    feature("guard", "A guard over your weekly usage", Edition::Free, true),
+    feature("spending", "Which sessions waste tokens, and why", Edition::Free, true),
     feature("advice", "Advice from your own Claude Code or Codex", Edition::Free, true),
     feature("team_profiles", "Shared team profiles", Edition::Team, false),
     feature("team_policy", "Company-wide rules", Edition::Team, false),

@@ -8,6 +8,7 @@
 
 use crate::{
     controls::{Control, Layers, Ref, State},
+    guard,
     kept::{Kept, Log, side_by_side},
     scan::{epoch, lines, secs},
 };
@@ -37,12 +38,21 @@ pub struct Limit {
     pub env: bool,
     #[serde(flatten)]
     pub kind: Kind,
-    /// What Claude Code does by itself. `None`: there is no such number.
+    /// What Claude Code does by itself, or our guard for its own numbers. `None`: there is no such number.
     pub usual: Option<u32>,
+    /// It can also be switched off. Only numbers of our own guard can.
+    pub off: bool,
 }
 
 const fn number(key: &'static str, env: bool, least: u32, most: u32, usual: Option<u32>) -> Limit {
-    Limit { key, env, kind: Kind::Number { least, most }, usual }
+    Limit { key, env, kind: Kind::Number { least, most }, usual, off: false }
+}
+/// A number of our own guard. It stands in `env` too, where Claude Code leaves it alone.
+const fn ours(key: &'static str, least: u32, most: u32, usual: u32) -> Limit {
+    Limit { key, env: true, kind: Kind::Number { least, most }, usual: Some(usual), off: true }
+}
+const fn plain(key: &'static str, kind: Kind) -> Limit {
+    Limit { key, env: true, kind, usual: None, off: false }
 }
 
 const WINDOW: &str = "autoCompactWindow";
@@ -51,13 +61,27 @@ pub const LIMITS: &[Limit] = &[
     // Its own choice for current models. An older one with 200k of room goes up to that.
     number(WINDOW, false, 100_000, 1_000_000, Some(400_000)),
     number("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", true, 1, 64, Some(64)),
-    Limit { key: "CLAUDE_CODE_SUBAGENT_MODEL", env: true, kind: Kind::Model, usual: None },
+    plain("CLAUDE_CODE_SUBAGENT_MODEL", Kind::Model),
     // On its own the model above is only a default, which Claude or a helper's own file can pass over.
-    Limit { key: "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", env: true, kind: Kind::Flag, usual: None },
+    plain("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", Kind::Flag),
     number("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", true, 1, 3, Some(3)),
     number("bashOutputMaxChars", false, 4_000, 128_000, Some(30_000)),
     number("MAX_MCP_OUTPUT_TOKENS", true, 2_000, 100_000, Some(25_000)),
+    // Per cent of the week, tokens, helpers in an hour, seconds.
+    ours(guard::NOTE, 1, 100, 60),
+    ours(guard::SAVE, 1, 100, 70),
+    ours(guard::WARN, 1, 100, 85),
+    ours(guard::PAUSE, 1, 100, 90),
+    ours(guard::CONTEXT_WARN, 20_000, 1_000_000, 200_000),
+    ours(guard::CONTEXT_STOP, 50_000, 1_000_000, 400_000),
+    ours(guard::PER_HOUR, 1, 200, 8),
+    ours(guard::WAIT, 30, 600, 240),
+    plain(guard::ASK, Kind::Flag),
+    plain(HOURLY, Kind::Flag),
 ];
+
+/// Once an hour the app says which session wasted most. It is the app that does it, not the guard.
+pub const HOURLY: &str = "WAVETHUNDER_HOURLY_NOTE";
 
 /// Names Claude Code takes for the newest model of each family.
 pub const MODELS: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
@@ -69,6 +93,7 @@ pub fn find(key: &str) -> Option<&'static Limit> {
 pub fn allows(key: &str, s: State) -> bool {
     match (find(key).map(|l| l.kind), s) {
         (Some(Kind::Number { least, most }), State::Number(n)) => (least..=most).contains(&n),
+        (Some(Kind::Number { .. }), State::Off) => find(key).is_some_and(|l| l.off),
         (Some(Kind::Model), State::Model(_)) | (Some(Kind::Flag), State::On | State::Off) => true,
         _ => false,
     }
@@ -85,6 +110,7 @@ pub fn read(v: &Value, key: &str) -> State {
     match l.kind {
         // Claude Code takes an empty value as not set.
         _ if text.is_empty() => State::Inherit,
+        Kind::Number { .. } if l.off && text == "off" => State::Off,
         Kind::Number { .. } => text.parse().map_or(State::Other, State::Number),
         Kind::Model => MODELS.iter().find(|m| **m == text).map_or(State::Other, |m| State::Model(m)),
         Kind::Flag => if matches!(text.to_lowercase().as_str(), "1" | "true" | "yes" | "on") { State::On } else { State::Off },
@@ -98,6 +124,7 @@ pub fn value(l: &Limit, s: State) -> Option<Value> {
         State::Number(n) => n.to_string(),
         State::Model(m) => m.into(),
         State::On => "1".into(),
+        State::Off if l.off => "off".into(),
         State::Off => "0".into(),
         _ => return None,
     };
@@ -329,6 +356,10 @@ mod tests {
         assert!(!allows("autoCompactWindow", State::Off));
         assert!(allows("CLAUDE_CODE_SUBAGENT_MODEL", State::Model("haiku")));
         assert!(!allows("PATH", State::Number(1)));
+        assert!(allows(guard::PAUSE, State::Off) && allows(guard::PAUSE, State::Number(97)) && !allows(guard::PAUSE, State::Number(101)));
+        let v = json!({"env": {"WAVETHUNDER_WEEK_PAUSE": "off", "WAVETHUNDER_ASK_FOR_WEEK": "1"}});
+        assert_eq!((read(&v, guard::PAUSE), read(&v, guard::ASK)), (State::Off, State::On));
+        assert_eq!(value(find(guard::PAUSE).unwrap(), State::Off), Some("off".into()));
     }
 
     #[test]

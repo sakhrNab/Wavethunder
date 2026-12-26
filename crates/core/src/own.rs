@@ -36,7 +36,7 @@ pub struct Own {
 }
 
 /// The id becomes a file name and a part of a command, so nothing but an id may pass.
-fn is_id(s: &str) -> bool {
+pub fn is_id(s: &str) -> bool {
     s.len() == 36 && s.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { matches!(c, '0'..='9' | 'a'..='f') })
 }
 
@@ -113,10 +113,16 @@ fn save(path: &Path, v: &Value) -> std::io::Result<()> {
     fs::rename(&temp, path)
 }
 
-/// Whether Claude Code has a log of this session: then it is continued, else it is started under this id.
-pub fn started(home: &Path, session: &str) -> bool {
+/// Where Claude Code keeps the log of this session.
+pub fn log(home: &Path, session: &str) -> Option<PathBuf> {
     let name = format!("{session}.jsonl");
-    is_id(session) && fs::read_dir(home.join(".claude/projects")).into_iter().flatten().flatten().any(|d| d.path().join(&name).is_file())
+    let all = is_id(session).then(|| fs::read_dir(home.join(".claude/projects")).ok()).flatten()?;
+    all.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+}
+
+/// Whether there is one: then the session is continued, else it is started under this id.
+pub fn started(home: &Path, session: &str) -> bool {
+    log(home, session).is_some()
 }
 
 fn quoted(s: &str) -> String {

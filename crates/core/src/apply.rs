@@ -5,7 +5,8 @@
 //! original meanwhile, swap, and read it back. `~/.claude.json` is changed under Claude Code's own lock. Anything unexpected stops that file and leaves it as it was.
 
 use crate::{
-    controls::{self, FILES, File, Layers, Old, Ref, State, file_of, read_json},
+    controls::{self, Control, FILES, File, Layers, Old, Ref, State, file_of, read_json},
+    guard, rival,
     store::{ChangeItem, FileChange, Store, Version},
 };
 use serde::Serialize;
@@ -57,7 +58,8 @@ pub fn choose(home: &Path, store: &mut Store, setup: &str, picks: Vec<(Ref, Opti
         }
         let s = s.filter(|s| *s != l.own(&r));
         // In the global setup, "nothing set" is a valid way back even though it is not offered.
-        if s.is_some_and(|s| s != State::Inherit && !l.allows(&r, s)) {
+        let fixed = matches!(r.control, Control::Hook | Control::Job);
+        if s.is_some_and(|s| (fixed || s != State::Inherit) && !l.allows(&r, s)) {
             return Err(format!("{} cannot be set that way here.", r.key));
         }
         out.push((r, s));
@@ -139,6 +141,13 @@ fn write_ops(home: &Path, data: &Path, setup: &str, ops: &[Op], out: &mut Wrote,
         out.soft.push(format!("{setup} is gone, so nothing was changed there."));
         return;
     }
+    // The program first: settings that name one that is not there would be of no use.
+    if ops.iter().any(|o| o.what.control == Control::Guard && o.to == State::On)
+        && let Err(e) = guard::install(data)
+    {
+        out.hard.push(e);
+        return;
+    }
     let l = layers(home, setup);
     let mut written = Vec::new();
     let mut items = Vec::new();
@@ -192,6 +201,23 @@ fn write_ops(home: &Path, data: &Path, setup: &str, ops: &[Op], out: &mut Wrote,
                     keep_private(&l.root);
                 }
             }
+            Err(e) => out.hard.push(e),
+        }
+    }
+    // Jobs last, so another guard is only stopped once ours stands in its place.
+    for o in ops.iter().filter(|o| file_of(o.what.control) == File::Jobs) {
+        let now = l.own(&o.what);
+        if now == o.to || !out.hard.is_empty() {
+            continue;
+        }
+        if o.from.is_some_and(|f| f != now) {
+            out.soft.push(format!("{} was changed somewhere else since then, so it was left as it is.", o.what.key));
+            continue;
+        }
+        let nothing = Some(controls::old(&Value::Null, &o.what));
+        let item = ChangeItem { what: o.what.clone(), before: now, after: o.to, old: nothing.clone(), new: nothing, root: Some(root_of(&l, &o.what)) };
+        match record(std::slice::from_ref(&item)).and_then(|()| rival::set_job(home, &o.what.key, o.to == State::On)) {
+            Ok(()) => items.push(item),
             Err(e) => out.hard.push(e),
         }
     }
@@ -719,6 +745,16 @@ fn swap(path: &Path, data: &Path, file: File, edit: impl Fn(&mut Value) -> Resul
         thread::sleep(Duration::from_millis(60));
     }
     Err(format!("{name} keeps changing. Try again in a moment."))
+}
+
+/// A file of our own: written beside its place and then moved there, so nobody ever reads half of it.
+pub(crate) fn keep_new(p: &Path, b: &[u8]) -> std::io::Result<()> {
+    let temp = p.with_extension(format!("new-{}", std::process::id()));
+    let done = write_private(&temp, b, Path::new("")).and_then(|()| fs::rename(&temp, p));
+    if done.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    done
 }
 
 /// Writes a new file readable by its owner only, or with the rights of the file it replaces.

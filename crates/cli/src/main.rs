@@ -25,6 +25,12 @@ fn main() -> ExitCode {
         eprintln!("Could not find your home folder.");
         return ExitCode::FAILURE;
     };
+    // What Claude Code calls. These never fail loudly: the guard lets a call through rather than be in the way.
+    if let [one] = &args[..]
+        && wavethunder_core::called(&home, one)
+    {
+        return ExitCode::SUCCESS;
+    }
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["scan"] => {
             table(&home);

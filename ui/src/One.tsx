@@ -1,4 +1,5 @@
 /** Setting up one session and no other: which one, what differs in it, and the command that starts it that way. */
+import { isGuards } from './rules'
 import { type RefObject, useMemo, useState } from 'react'
 import { copy as copyText } from './desktop'
 import { type Running, chooseOwn, forgetOwn, useOwn } from './api'
@@ -121,7 +122,9 @@ export function OneBar({ one, project, running, sessions, waiting }: { one: OneS
   const old = there !== undefined || own?.started === true || sessions.some((s) => s.id === id)
   // First what loads, then the limits.
   const sorted = Object.fromEntries(Object.entries(picks).sort(([a], [b]) => Number(a.startsWith('limit:')) - Number(b.startsWith('limit:'))))
-  const how = there ? (late === 0 ? 'It was opened after these choices. If you used its command, they are in force.' : 'It is open now. Close it there first, then run the command to go on with it.')
+  // The guard reads its lines at every call, so they need no new start.
+  const lines = Object.keys(picks).every(isGuards)
+  const how = lines && old ? 'The guard follows these lines from its next call on. Nothing has to be started again.' : there ? (late === 0 ? 'It was opened after these choices. If you used its command, they are in force.' : 'It is open now. Close it there first, then run the command to go on with it.')
     : own?.started ? 'Run the command in a terminal. It goes on with this session.' : 'Run the command in a terminal. It starts this session, and only this one.'
   if (n === 0) {
     return (
@@ -139,14 +142,14 @@ export function OneBar({ one, project, running, sessions, waiting }: { one: OneS
             <header><h2>What differs from the project</h2><Button onClick={one.forget}>Forget all</Button></header>
             <Diff rows={draftRows(project.id, sorted, ground, (ref) => one.set(Object.fromEntries(Object.entries(picks).filter(([r]) => r !== ref)), ground))} most={24} label="What differs in this session" />
           </section>
-          <section>
+          {!(lines && old) && <section>
             <h2>{old ? 'How to reopen it' : 'How to start it'}</h2>
             <ol className="one-steps">
               {there && <li>Close it where it is open. Your conversation is kept.</li>}
               <li>Run this in a terminal:<code tabIndex={0}>{own?.command ?? 'Saving.'}</code></li>
             </ol>
             <p>{own?.started && 'What it has read already stays in its conversation until /clear or /compact. '}The Claude app cannot start a session this way, only a terminal can.</p>
-          </section>
+          </section>}
           {picks['hooks:all'] === 'off' && <p className="warn">Switching hooks off also stops hooks that protect you, and your status line.</p>}
         </div>
       )}
@@ -155,7 +158,7 @@ export function OneBar({ one, project, running, sessions, waiting }: { one: OneS
         <span className={one.error ? 'trouble' : ''}>{one.error || `${how}${waiting > 0 ? ` ${plural(waiting, 'choice')} for the project still ${waiting === 1 ? 'waits' : 'wait'} there.` : ''}`}</span>
       </p>
       <Button expanded={open} onClick={() => setOpen(!open)}>Review</Button>
-      {ready && <CopyCommand primary again={old} command={own.command} />}
+      {ready && !(lines && old) && <CopyCommand primary again={old} command={own.command} />}
     </div>
   )
 }

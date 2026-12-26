@@ -90,8 +90,10 @@ h2 { font-size: 20px; line-height: 1.2; font-weight: 720; font-stretch: 106%; }
 .mac:not(.full) .brand > span { display: none; }
 
 @media (max-width: 1279px) { #root { grid-template-columns: 212px minmax(0, 1fr); } .brand { gap: 6px; padding-left: 2px; font-size: 15px; } .editions-panel { left: -92px; } }
-@media (max-height: 838px) { .place { height: 33px; } }
-@media (max-height: 795px) { .place { height: 30px; } }
-@media (max-height: 756px) { .place { height: 28px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }
+@media (max-height: 912px) { .place { height: 33px; } }
+@media (max-height: 862px) { .place { height: 30px; } }
+@media (max-height: 812px) { .place { height: 28px; } }
+@media (max-height: 730px) { .side .place { height: 24px; } }
+@media (max-height: 780px) { .place { height: 26px; } .side { gap: 10px; padding-top: 14px; } .side-places h2 { padding: 6px 12px 4px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
 .hidden-tab *, .hidden-tab ::before, .hidden-tab ::after { animation-play-state: paused !important; }

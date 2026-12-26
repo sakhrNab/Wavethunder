@@ -18,12 +18,14 @@ use std::{
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// One open session. `project` is missing when it runs in a folder the last scan did not list.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Running {
     pub id: String,
     pub project: Option<String>,
     pub name: String,
     pub busy: bool,
+    #[serde(skip)]
+    pub pid: i64,
     /// Seconds.
     pub started_at: i64,
 }
@@ -65,13 +67,14 @@ fn ask(home: &Path) -> Option<Value> {
 /// Only what has a process: a background session that ended or waits for an answer is listed without one.
 fn read(list: &Value, projects: &[Project]) -> Vec<Running> {
     let one = |x: &Value| {
-        x["pid"].as_i64()?;
+        let pid = x["pid"].as_i64()?;
         let cwd = Path::new(x["cwd"].as_str()?);
         Some(Running {
             id: x["sessionId"].as_str()?.into(),
             project: projects.iter().find(|p| p.cwd == cwd).map(|p| p.id.clone()),
             name: x["name"].as_str().unwrap_or_default().into(),
             busy: x["status"].as_str() == Some("busy"),
+            pid,
             started_at: x["startedAt"].as_i64()? / 1000,
         })
     };
@@ -80,13 +83,13 @@ fn read(list: &Value, projects: &[Project]) -> Vec<Running> {
     out
 }
 
-/// Newest first. Empty as well when Claude Code cannot be asked.
-pub fn running(home: &Path, projects: &[Project]) -> Vec<Running> {
+/// Newest first. Nothing when Claude Code did not answer, which on a busy computer happens.
+pub fn running(home: &Path, projects: &[Project]) -> Option<Vec<Running>> {
     // Claude Code keeps a note here for each open session. Without the folder there is nothing to ask about.
     if !home.join(".claude/sessions").is_dir() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    ask(home).map_or_else(Vec::new, |v| read(&v, projects))
+    ask(home).map(|v| read(&v, projects))
 }
 
 #[cfg(test)]

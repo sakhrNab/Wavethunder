@@ -44,10 +44,10 @@ export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set
   )
 }
 
-type Sign = Entry['kind'] | 'limit'
-export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit' }
+type Sign = Entry['kind'] | 'limit' | 'guard'
+export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit', guard: 'guard', hook: 'hook', job: 'guard' }
 /** The sign of a kind, in its colour. */
-export const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' ? <span className="kind-mark core"><Icon name="limit" size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
+export const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' || kind === 'guard' ? <span className="kind-mark core"><Icon name={kind} size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
 
 interface TurnProps extends Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'> { /** The projects the line speaks of. */ ids: readonly string[]; info: Known; /** The button says what it does, where the line tells how things are and not what was done. */ plain?: boolean }
 /** One thing in the projects of a line: whether it is on there now, and whether a choice for it waits. */

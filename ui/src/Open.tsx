@@ -1,5 +1,6 @@
 /** The sessions that are open right now, and what of a change gets into them. A session keeps what it has loaded,
  *  but not everything it does: hooks, for one, stop at once. */
+import { isGuards } from './rules'
 import type { ScreenProps } from './App'
 import type { Running } from './api'
 import { VersionDiff } from './Changes'
@@ -24,9 +25,12 @@ const REACH: Record<Ref['control'], [thing: string, when: string]> = {
   server: ['Connectors and servers', 'from their next start'],
   mcpjson: ['Connectors and servers', 'from their next start'],
   limit: ['Limits', 'most likely at once'],
+  guard: ['The usage guard', 'at once'],
+  hook: ['Hooks', 'at once'],
+  job: ['Background jobs', 'at once'],
 }
 /** One short sentence for each kind of thing in these choices. */
-export const reachText = (refs: readonly string[]) => [...new Set(refs.map((r) => REACH[parseRef(r).control].join(' ')))].join('. ')
+export const reachText = (refs: readonly string[]) => [...new Set(refs.map((r) => REACH[isGuards(r) ? 'guard' : parseRef(r).control].join(' ')))].join('. ')
 
 /** The open sessions a list of choices touches: global ones touch all. */
 export const touched = (running: readonly Running[], setups: readonly string[]) => (setups.includes(GLOBAL) ? running : running.filter((r) => r.project !== null && setups.includes(r.project)))

@@ -17,10 +17,10 @@ const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: '
 /** Claude Code stops a little before or after the line, so only what is clearly beyond counts. */
 const LOOSE = 5000
 
-type Place = Pick<ScreenProps, 'drafts' | 'setDrafts'> & { /** Where a choice goes: one project, or all of them. */ setup: string; one: boolean }
+export type Place = Pick<ScreenProps, 'drafts' | 'setDrafts'> & { /** Where a choice goes: one project, or all of them. */ setup: string; one: boolean }
 
 /** Whose word counts where it is not Claude Code's own, or what will change, with the way back. */
-function Stand({ l, setup, drafts, setDrafts, one }: { l: Limit } & Place) {
+export function Stand({ l, setup, drafts, setDrafts, one }: { l: Limit } & Place) {
   const ref = refId(l)
   const at = drafts[setup]?.[ref] !== undefined ? setup : drafts[GLOBAL]?.[ref] !== undefined ? GLOBAL : null
   const voice = voiceOf(l, setup, drafts)
@@ -38,13 +38,13 @@ function Stand({ l, setup, drafts, setDrafts, one }: { l: Limit } & Place) {
   return <span className="stand"><small>{setup === GLOBAL ? 'Set for every project' : 'Set here'}</small><Button variant="bare" icon="undo" label="Leave it to what is above" onClick={() => setDrafts(pick(drafts, setup, l, 'inherit'))} /></span>
 }
 
-function Choice({ l, ...at }: { l: Limit } & Place) {
+export function Choice({ l, ...at }: { l: Limit } & Place) {
   const { setup, drafts, setDrafts, one } = at
   const own = drafts[setup]?.[refId(l)] ?? l.own
   return <Segmented label={LIMITS[l.key]!.name} value={own as string} options={optionsOf(l, setup, drafts, one)} onChange={(v) => setDrafts(pick(drafts, setup, l, v as State))} />
 }
 
-const Block = ({ l, title, children, ...at }: { l: Limit; title?: string; children: ReactNode } & Place) => (
+export const Block = ({ l, title, children, ...at }: { l: Limit; title?: string; children: ReactNode } & Place) => (
   <section className="limit">
     <header><h2>{title ?? LIMITS[l.key]!.name}</h2><Stand l={l} {...at} /></header>
     {children}

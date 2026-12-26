@@ -57,7 +57,10 @@ fn watch(app: &AppHandle) {
         thread::sleep(BEAT);
         // What a person does on the screens goes first.
         let now = match app.state::<Engine>().api.try_lock() {
-            Ok(mut api) => api.as_mut().ok().and_then(news),
+            Ok(mut api) => api.as_mut().ok().and_then(|a| {
+                a.hourly();
+                news(a)
+            }),
             Err(_) => None,
         };
         if now.is_none() || now == told {
@@ -85,6 +88,12 @@ fn copy(text: String) -> Result<(), String> {
 }
 
 fn main() {
+    // Claude Code calls this program too, where the small one is not beside it. Then no window opens.
+    if let (Some(home), Some(word)) = (env::home_dir(), env::args().nth(1))
+        && wavethunder_core::called(&home, &word)
+    {
+        return;
+    }
     let check = env::args().any(|a| a == "--check");
     let api = env::home_dir().ok_or_else(|| "Could not find your home folder.".to_string()).and_then(Api::new);
     tauri::Builder::default()

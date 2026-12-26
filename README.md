@@ -15,6 +15,11 @@ While it is open it notices when something new starts loading, and says what, wh
 before and bring a project back to how it was then. And you can ask your own Claude Code or Codex what a project does not
 need: it gets a list of names and sizes, you see that list first, and nothing changes until you press Apply.
 
+**The usage guard** keeps a week from running out. It is off until you put it in place. You draw the lines: a note, fewer
+subagents on small models, and a pause, which ends by itself when the week starts again. It gives every session a ceiling, refuses waits that
+wake a full conversation again and again, and shows where your tokens went and which of them could have been saved. It works with the
+app closed, never ends a session, and lets every call through if something goes wrong inside it.
+
 ## The Mac app
 
 ```sh
@@ -37,6 +42,8 @@ npm --prefix ui run build
 cargo run --release -- web     # opens a private address on this computer
 cargo run --release -- scan    # the same numbers in the terminal
 python3 scripts/smoke.py        # checks what is built against an invented home folder
+python3 scripts/smoke_guard.py  # the same for the usage guard
+python3 scripts/guard_with_claude.py  # the guard with your real Claude Code and an invented model; costs nothing
 ```
 
 ## What is measured and what is estimated
@@ -51,14 +58,18 @@ python3 scripts/smoke.py        # checks what is built against an invented home 
 Everything stays on your computer and the app itself makes no network requests. To show which sessions are open
 it asks the Claude Code installed on your computer (`claude agents --json`).
 
-**Advice is the one thing that leaves your computer, and only when you press the button.** The app starts your own `claude`
+**Two things can leave your computer, and both are yours to start.** One is the look at your weekly usage: it is off, and then the
+app only reads the number Claude Code already keeps here. If you switch it on, or press "Look it up now", the app runs `claude -p "/usage"`. Claude Code then
+asks Anthropic with its own sign-in, as if you had typed `/usage`. No model is called, and the app never reads that sign-in.
+
+The other is advice, only when you press the button. The app starts your own `claude`
 or `codex` for one question, so the list goes to Anthropic or OpenAI under your own plan. The page shows the exact text
 first: names, sizes, how often each thing was used, the first words of what a skill or plugin says about itself, and the
 names of your projects. No text of a file, no conversation. The tool runs without tools, skills, hooks, servers or your
 settings, and leaves no session behind. Only advice about things from the list is kept.
 
  Lists show names and sizes only. The text of a skill, instruction, memory or hook is read when you open that item; if you edit it,
-the old and new text are kept in the app's database so you can undo. Conversations are never shown.
+the old and new text are kept in the app's database so you can undo. Conversations are never shown. The pages Guard and Spending show the title Claude Code gave a session.
 The browser version answers this computer only and needs a new key each time it starts.
 
 ## Free and Team
