@@ -703,6 +703,10 @@ pub fn hook(home: PathBuf, data: PathBuf) {
 fn look(home: &Path, data: &Path, input: &Value) -> Option<Value> {
     let text = |k: &str| input[k].as_str().unwrap_or_default();
     let (session, helper, tool) = (text("session_id"), text("agent_id"), text("tool_name"));
+    // Not a call as Claude Code describes one, so it is not ours to judge.
+    if session.is_empty() || tool.is_empty() {
+        return None;
+    }
     let cwd = Path::new(text("cwd"));
     let log = Path::new(text("transcript_path"));
     let dir = log.with_file_name(session);

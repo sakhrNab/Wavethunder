@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Another build can be tried without making a release first.
+BIN = os.environ.get('WAVETHUNDER_BIN', str(ROOT / 'target/release/wavethunder'))
 
 
 def put(p, v):
@@ -79,7 +81,7 @@ class App:
     def __init__(self, home):
         self.home = home
         env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home), 'WAVETHUNDER_UI': str(ROOT / 'ui/dist')}
-        self.run = subprocess.Popen([str(ROOT / 'target/release/wavethunder'), 'web', '0'], env=env, stdout=subprocess.PIPE, text=True)
+        self.run = subprocess.Popen([BIN, 'web', '0'], env=env, stdout=subprocess.PIPE, text=True)
         self.base, self.key = re.search(r'(http://[^/]+)/#(\w+)', self.run.stdout.readline()).groups()
 
     def call(self, path, body=None, **headers):
