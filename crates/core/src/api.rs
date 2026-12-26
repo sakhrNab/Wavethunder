@@ -171,7 +171,8 @@ impl Api {
         const FRESH: i64 = 8;
         let mut o = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if now() - o.0 > FRESH {
-            let list = running(&self.home, &self.last.projects);
+            // Without an answer the last list is nearer to the truth than none.
+            let list = running(&self.home, &self.last.projects).unwrap_or_else(|| std::mem::take(&mut o.1));
             *o = (now(), list);
         }
         o.1.clone()

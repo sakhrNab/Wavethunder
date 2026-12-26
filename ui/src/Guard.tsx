@@ -16,14 +16,15 @@ import './guard.css'
 const TALL = 272
 const ROW = 62
 const NAMES: Readonly<Record<Gate, string>> = { pause: 'Pause', warn: 'Last warning', save: 'Save', note: 'Note' }
-const FATES: Readonly<Record<Fate, [word: string, more: string]>> = {
-  still: ['Stands still', 'Another program stopped it. It goes on only when somebody lets it.'],
-  refused: ['Paused', 'Its next tool call is refused, with the reason. It stays open and works again after the reset.'],
-  waits: ['Waits', 'Nobody sits in front of it, so its next tool call simply waits and goes on by itself after the reset.'],
-  handover: ['Only a handover', 'It is past the ceiling. It may write a handover for the next session, and nothing else.'],
-  noted: ['Gets a note', 'Claude is told that every answer reads all of this again. Nothing is refused.'],
-  free: ['Goes on', 'Nothing stands in its way.'],
+const FATES: Readonly<Record<Fate, [now: string, would: string, more: string]>> = {
+  still: ['Stands still', 'Stands still', 'Another program stopped it. It goes on only when somebody lets it.'],
+  refused: ['Paused', 'Would be paused', 'The next tool call is refused, with the reason. The session stays open, and works again after the reset.'],
+  waits: ['Waits', 'Would wait', 'Nobody sits in front of it, so its next tool call simply waits. It goes on by itself after the reset.'],
+  handover: ['Only a handover', 'Only a handover', 'Past the ceiling. It may write down what the next session needs, and nothing else.'],
+  noted: ['Gets a note', 'Would get a note', 'Claude is told that every answer reads all of this again. Nothing is refused.'],
+  free: ['Goes on', 'Goes on', 'Nothing stands in the way.'],
 }
+const ORDER: readonly Fate[] = ['still', 'refused', 'waits', 'handover', 'noted', 'free']
 
 type Held = Partial<Record<Gate | 'context_warn' | 'context_stop', number>>
 interface Lines { by: ReadonlyMap<string, Limit>; rules: Rules; was: Rules; held: Held; setHeld: (h: Held) => void; at: Place }
@@ -81,6 +82,7 @@ function WeekPlot({ g, ...lines }: Lines & { g: GuardData }) {
           <div key={x} className={`week-gate ${x}${week.percent >= rules[x] ? ' past' : ''}`} style={{ top: y(rules[x]) }}>{was[x] !== null && was[x] !== rules[x] && <i style={{ top: y(was[x]) - y(rules[x]) }} />}</div>
         ))}
         <div className={`week-now${x(end[0]) > 78 ? ' left' : ''}`} style={{ left: `${x(end[0])}%`, top: y(end[1]) }}><i /><b>{Math.round(week.percent)}%</b></div>
+        {then === null && x(end[0]) < 74 && <p className="week-left" style={{ left: `${x(end[0])}%` }}><span>{span(week.resets_at - g.now)} to go</span></p>}
         {then !== null && <p className="week-when" style={{ left: `${Math.min(x(then), 82)}%`, top: y(rules[next!]!) }}>{NAMES[next!]} about {day(then)}</p>}
       </div>
       <svg className="week-leads" width="40" height={TALL} aria-hidden="true">
@@ -114,32 +116,33 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
   const x = (n: number) => `${Math.min(100, (n / top) * 100)}%`
   const live = g.in_place && !(g.off !== null)
   const saving = ['save', 'warn'].includes(stepOf(rules, g.week?.percent ?? null) ?? '')
+  const acts = list.some((s) => (s.stopped && s.alone) || (live && (saving || fates.get(s.id) === 'handover')))
+  const groups = ORDER.flatMap((fate) => { const of = list.filter((s) => fates.get(s.id) === fate); return of.length ? [{ fate, of }] : [] })
   return (
-    <div className="watched">
+    <div className={`watched${acts ? ' acts' : ''}`}>
       <div className="watched-head">
         <span>Open now</span>
         <div className="watched-rail" ref={plot}>
           {rules.context_warn !== null && <span style={{ left: x(rules.context_warn) }}><Handle label="Note about a full context" says={`${k(rules.context_warn)} tokens`} plot={plot} range={top} step={10_000} {...line('context_warn', 20_000, rules.context_stop ?? top)}>Note {k(rules.context_warn)}</Handle></span>}
           {rules.context_stop !== null && <span style={{ left: x(rules.context_stop) }}><Handle label="Only a handover from here" says={`${k(rules.context_stop)} tokens`} plot={plot} range={top} step={10_000} {...line('context_stop', Math.max(50_000, rules.context_warn ?? 0), top)}>Ceiling {k(rules.context_stop)}</Handle></span>}
         </div>
-        <span>Subagents</span><span>{live ? 'Now' : 'It would be'}</span>
       </div>
+      {groups.map(({ fate, of }) => (
+      <section key={fate} className={`watched-group ${fate}`}>
       <ul>
-        {list.map((s) => {
-          const fate = fates.get(s.id)!
+        {of.map((s) => {
           const pass = g.passes[s.id]
           const over = rules.context_stop !== null && s.context >= rules.context_stop
           return (
             <li key={s.id}>
-              <p className="watched-who"><i className={`beat${s.busy && fate !== 'still' ? ' busy' : ''}`} aria-hidden="true" /><span><b>{s.name || 'Without a name'}</b><small>{s.project ? names.get(s.project) ?? 'Another folder' : 'Another folder'}{s.alone && ', runs by itself'}</small></span></p>
+              <p className="watched-who"><i className={`beat${s.busy && fate !== 'still' ? ' busy' : ''}`} aria-hidden="true" /><span><b>{s.name || 'Without a name'}</b><small>{s.project ? names.get(s.project) ?? 'Another folder' : 'Another folder'}{s.alone && ', runs by itself'}{s.helpers > 0 ? `, ${plural(s.helpers, 'subagent')} at work` : s.begun > 0 ? `, ${plural(s.begun, 'subagent')} this hour` : ''}</small></span></p>
               <div className="watched-bar" data-tip={s.context ? `Every answer reads ${k(s.context)} tokens again` : 'Not known before its next answer'}>
-                {rules.context_warn !== null && <i className="mark-line" style={{ left: x(rules.context_warn) }} />}{rules.context_stop !== null && <i className="mark-line stop" style={{ left: x(rules.context_stop) }} />}
+                {rules.context_warn !== null && <i className="mark-line" style={{ left: x(rules.context_warn) }} />}{rules.context_stop !== null && <i className="mark-line ceiling" style={{ left: x(rules.context_stop) }} />}
                 {(['context_warn', 'context_stop'] as const).map((c) => was[c] !== null && was[c] !== rules[c] && <i key={c} className="mark-line was" style={{ left: x(was[c]) }} />)}
                 {s.context > 0 ? <><i className={`full${over ? ' over' : ''}`} style={{ width: x(s.context) }} /><b style={{ left: x(s.context) }}>{k(s.context)}</b></> : <small>not known yet</small>}
               </div>
-              <span className="watched-helpers">{s.helpers > 0 ? `${s.helpers} at work` : ''}{s.begun > 0 && <small>{s.begun} new this hour</small>}</span>
-              <div className="watched-fate">
-                <span className={`fate ${fate}`} data-tip={FATES[fate][1]}>{pass && fate === 'handover' ? `${plural(pass.calls, 'more call')}` : FATES[fate][0]}</span>
+              <div className="watched-acts">
+                {pass && fate === 'handover' && <small>{plural(pass.calls, 'more call')}</small>}
                 {s.stopped && s.alone && <Button disabled={busy} label={`Let ${s.name} go on`} onClick={() => act(() => wakeRun(s.id))}>Let it go on</Button>}
                 {live && fate === 'handover' && !pass && <Button disabled={busy} label="It may make ten more calls in the next half hour" onClick={() => act(() => guardOwn({ what: 'pass', session: s.id, calls: 10 }))}>10 more calls</Button>}
                 {live && saving && fate !== 'still' && <Button variant={g.first === s.id ? 'primary' : 'quiet'} disabled={busy} label="Keeps the usual number of subagents, on any model, while the others save" onClick={() => act(() => guardOwn({ what: 'first', session: g.first === s.id ? null : s.id }))}>{g.first === s.id ? 'Goes first' : 'Put first'}</Button>}
@@ -148,6 +151,9 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
           )
         })}
       </ul>
+      <p className="watched-fate" data-tip={of.length < 3 ? FATES[fate][2] : undefined}><b>{FATES[fate][live || fate === 'still' ? 0 : 1]}</b>{of.length >= 3 && <small>{FATES[fate][2]}</small>}</p>
+      </section>
+      ))}
       {list.length === 0 && <p className="lead">{load.busy && !load.data ? 'Asking Claude Code which sessions are open.' : load.error || 'No session is open here.'}</p>}
     </div>
   )
@@ -158,6 +164,7 @@ function PlaceIt({ g, drafts, setDrafts, touched, act }: Pick<ScreenProps, 'draf
   const waits = waitsForPlace(drafts) === 'on'
   const { hooks, jobs, status, off } = g.rival
   const there = hooks.length > 0
+  const idle = jobs.filter((j) => !j.runs).length
   const go = () => setDrafts(putInPlace(drafts, g))
   return (
     <section className={`place-it${waits ? ' waits' : ''}`}>
@@ -165,8 +172,8 @@ function PlaceIt({ g, drafts, setDrafts, touched, act }: Pick<ScreenProps, 'draf
         <h2>{waits ? 'It starts when you press Apply' : there ? 'It takes the place of the guard you have' : 'It is not in place yet'}</h2>
         {there ? (
           <>
-            <p>Two guards would get in each other's way. So <b>{hooks.map((h) => refName(h)).join(' and ')}</b>{status && ', its line in the terminal'}{jobs.length > 0 && ` and its ${plural(jobs.length, 'background job')} (${jobs.map((j) => `${j.key.split('.').at(-1)}${j.runs ? '' : ', not running now'}`).join('; ')})`} {hooks.length + jobs.length + Number(status) > 1 ? 'go' : 'goes'} in the same version this one comes in. Undo brings all of it back. Its files are not touched.</p>
-            {off && <p>Its own off switch is on (<code>{off}</code>), so it refuses nothing today. This guard does not look at that switch: it has its own.</p>}
+            <p><b>{hooks.map((h) => refName(h)).join(' and ')}</b>{status && ', its line in the terminal'}{jobs.length > 0 && ` and ${plural(jobs.length, 'background job')}${idle ? (idle === jobs.length ? ' (not running now, back at your next sign-in)' : ` (${idle} not running now)`) : ''}`} {hooks.length + jobs.length + Number(status) > 1 ? 'go' : 'goes'} out in the same version. Undo brings {hooks.length + jobs.length + Number(status) > 1 ? 'them' : 'it'} back, and no file is deleted.</p>
+            {off && <p>Its off switch is on (<code>{off}</code>), so it refuses nothing today. This guard has a switch of its own.</p>}
           </>
         ) : <p>It is one hook in Claude Code's settings, called before every tool call. It works with this app closed, and if anything goes wrong in it, the call goes through.</p>}
         {touched && <p className="place-now"><Icon name="bolt" size={15} />{touched}</p>}
@@ -207,8 +214,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
   const list = (watched.data ?? []).filter((s) => id === GLOBAL || s.project === id)
   const percent = g.week?.percent ?? null
   const fates = new Map(list.map((s) => [s.id, fateOf(s, rulesOf(s, was, rules), percent)]))
-  const order: Fate[] = ['still', 'refused', 'waits', 'handover', 'noted', 'free']
-  const sorted = [...list].sort((a, b) => order.indexOf(fates.get(a.id)!) - order.indexOf(fates.get(b.id)!) || b.context - a.context)
+  const sorted = [...list].sort((a, b) => ORDER.indexOf(fates.get(a.id)!) - ORDER.indexOf(fates.get(b.id)!) || b.context - a.context)
   const count = (f: Fate) => [...fates.values()].filter((x) => x === f).length
   const [refused, waiting, ceiling, still] = [count('refused'), count('waits'), count('handover'), count('still')]
   const off = g.off !== null
@@ -241,7 +247,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
         </div>
       </header>
       {trouble && <p className="guard-trouble" role="alert">{trouble}</p>}
-      {!g.in_place && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} touched={!off && stops ? `As the lines stand now, ${stops} right after Apply. ${paused ? 'Move the pause up first, or start with the guard off.' : ''}` : ''} />}
+      {!g.in_place && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} touched={!off && stops ? `As the lines stand, ${stops} right after Apply.${paused ? ' Move the pause up first, or start with it off.' : ''}` : ''} />}
 
       {g.week ? <WeekPlot g={g} {...lines} /> : (
         <section className="week-none"><p>Claude Code tells it after the first answer of a session, once the line in the terminal is this one. You can also have it looked up now.</p><Button icon="refresh" disabled={g.asking} onClick={() => act(askWeek)}>{g.asking ? 'Looking it up' : 'Look it up now'}</Button></section>
@@ -272,7 +278,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
           </Block>
           <Few title="Line in the terminal">
             <p>{lineWaits === 'on' ? 'Under the input of every session:' : g.other_line ? 'Another line stands there now. This one would take its place:' : 'It would stand under the input of every session:'}</p>
-            {preview && <p className="terminal"><Icon name="bolt" size={14} />{preview.line.map(([tone, text], i) => <span key={i} className={tone}>{text}</span>)}</p>}
+            {preview && <p className="terminal"><Icon name="bolt" size={14} />{preview.line.map(([tone, text], i) => <span key={i} className={`says-${tone}`}>{text}</span>)}</p>}
             <Switch on={loads(lineWaits)} label="Line in the terminal" onChange={(v) => setDrafts(pick(drafts, GLOBAL, lineOf(g), v ? 'on' : 'inherit'))} />
           </Few>
         </div>

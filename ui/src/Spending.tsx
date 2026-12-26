@@ -2,7 +2,7 @@
 import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
 import { useLimits, useSpent } from './api'
-import { KEY, type Spender, type Why, span, tokens } from './rules'
+import { KEY, type Spender, type Why, tokens } from './rules'
 import { Stand } from './Limits'
 import { GLOBAL, k, loads, pick, plural, stateOf } from './model'
 import { Button, Segmented, Switch } from './ui/controls'
@@ -13,13 +13,13 @@ const TIMES = [{ value: '1', label: 'Last hour' }, { value: '24', label: '24 hou
 type Hours = (typeof TIMES)[number]['value']
 const SHOWN = 8
 
-/** Why it cost so much, from its own numbers, and what helps. */
-const REASONS: Readonly<Record<Why, (s: Spender) => [because: string, helps: string]>> = {
-  full: (s) => [`Every answer read ${k(s.context / s.answers)} again, on average.`, 'Compact it earlier, or start fresh with a handover.'],
-  waits: (s) => [`It woke up ${plural(s.waits, 'time')} to wait${s.short ? `, ${s.short} of them for less than 4 minutes` : ''}.`, 'Let it wait in one call, or in the background.'],
-  looks: (s) => [`${plural(s.looks, 'small look')}, one at a time.`, 'Let it put them into one command.'],
-  helpers: (s) => [`It started ${plural(s.helpers, 'subagent')}.`, 'Fewer of them, or set a limit for an hour.'],
-  heavy: (s) => [`${Math.round((s.heavy / s.tokens) * 100)}% ran on the largest models.`, 'Give simple work to Sonnet or Haiku.'],
+/** Why it cost so much, from its own numbers. */
+const REASONS: Readonly<Record<Why, (s: Spender) => string>> = {
+  full: (s) => `Every answer read ${k(s.context / s.answers)} again, on average.`,
+  waits: (s) => `Woke up ${plural(s.waits, 'time')} to wait${s.short ? `, ${s.short} of them for less than 4 minutes` : ''}.`,
+  looks: (s) => `Took ${plural(s.looks, 'small look')}, one at a time.`,
+  helpers: (s) => `Started ${plural(s.helpers, 'subagent')}.`,
+  heavy: (s) => (s.heavy === s.tokens ? 'All on the largest models.' : `${Math.floor((s.heavy / s.tokens) * 100)}% on the largest models.`),
 }
 const share = (n: number, of: number) => { const p = (n / of) * 100; return p > 0 && p < 1 ? 'less than 1%' : `${Math.round(p)}%` }
 
@@ -40,30 +40,31 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
   const open = new Map(running.map((r) => [r.id, r]))
   const fine = data.tokens - data.wasted
   const full = data.wasted - data.idle
-  const part = (name: string, n: number, text: ReactNode) => n > 0 && <div className={name} style={{ flexGrow: n }}><i /><p><b>{tokens(n)}</b><small>{text}</small></p></div>
+  const parts: readonly [name: string, n: number, text: ReactNode][] = [
+    ['fine', fine, 'the work itself'],
+    ['full', full, <>read again above 200k of context. <em>Compact earlier, or start fresh with a handover.</em></>],
+    ['idle', data.idle, <>answers that only waited or took a small look. <em>Wait in one call, and look with one command.</em></>],
+  ]
+  const used = parts.filter(([, n]) => n > 0)
 
   return (
     <main className="limits spending scroll">
       <header>
         <div>
-          <h1>{data.wasted > 0 ? `${share(data.wasted, data.tokens)} of all tokens bought nothing` : 'Nothing was wasted'}</h1>
-          <p className="lead">{plural(data.count, 'session')} read and wrote {tokens(data.tokens)} tokens in {time}. Read from the logs on this computer {span(Math.max(0, Date.now() / 1000 - data.read_at))} ago.</p>
+          <h1>{data.wasted > 0 ? `${share(data.wasted, data.tokens)} of all tokens could have been saved` : 'There was nothing to save'}</h1>
+          <p className="lead">{plural(data.count, 'session')} read and wrote {tokens(data.tokens)} tokens in {time}, as the logs on this computer say.</p>
         </div>
         {which}
       </header>
       {data.tokens > 0 && (
         <div className="spent-all" role="img" aria-label={`${tokens(fine)} of use, ${tokens(full)} for contexts above 200k, ${tokens(data.idle)} for waits and small looks`}>
-          {part('fine', fine, 'did the work')}
-          {part('full', full, 'what answers read above 200k of context')}
-          {part('idle', data.idle, 'answers that only waited or looked')}
+          {used.map(([name, n]) => <i key={name} className={name} style={{ flexGrow: n }} />)}
         </div>
       )}
+      <ul className="spent-parts">{used.map(([name, n, text]) => <li key={name} className={name}><b>{tokens(n)}</b><small>{text}</small></li>)}</ul>
       <ol className="spent">
         {shown.map((s) => {
-          const [first, second] = s.why
           const live = open.get(s.session)
-          const reason = first && REASONS[first](s)
-          const more = second && REASONS[second](s)
           const known = projects.find((p) => p.id === s.project)
           return (
             <li key={`${s.project}.${s.session}`}>
@@ -76,7 +77,7 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
                 <div className="spent-bar" data-tip={`${tokens(s.tokens)} tokens in ${plural(s.answers, 'answer')}, ${tokens(s.wasted)} of them wasted`}>
                   <i className="fine" style={{ width: `${((s.tokens - s.wasted) / most) * 100}%` }} /><i className="full" style={{ width: `${((s.wasted - s.idle) / most) * 100}%` }} /><i className="idle" style={{ width: `${(s.idle / most) * 100}%` }} />
                 </div>
-                {reason ? <p>{reason[0]} {more && `${more[0]} `}<b>{reason[1]}</b></p> : <p>{s.wasted > 0 ? 'Only a little was wasted.' : 'Nothing was wasted here.'}</p>}
+                <p>{s.why.map((w, i) => { const text = `${REASONS[w](s)} `; return i ? text : <b key={w}>{text}</b> })}{s.why.length === 0 && (s.wasted > 0 ? 'Only a little could have been saved.' : 'Nothing to save here.')}</p>
               </div>
               <p className="spent-size"><b>{tokens(s.wasted)}</b><small>of {tokens(s.tokens)}</small></p>
             </li>
@@ -86,6 +87,7 @@ export function SpendingPage({ projects, names, drafts, setDrafts, version, runn
       {list.length === 0 && <p className="lead">No session did anything in {time}.</p>}
       {list.length > SHOWN && <Button onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${list.length - SHOWN} more`}</Button>}
       {data.count > data.sessions.length && all && <p className="limits-foot">{plural(data.count - data.sessions.length, 'smaller session')} {data.count - data.sessions.length === 1 ? 'is' : 'are'} not listed.</p>}
+      <p className="limits-foot">Tokens are not money: most of these were read from Claude's cache, which costs less than new ones.</p>
       {hourly && (
         <section className="spent-hour">
           <Switch on={loads(stateOf(hourly, GLOBAL, drafts))} label="Tell me once an hour" onChange={(v) => setDrafts(pick(drafts, GLOBAL, hourly, v ? 'on' : hourly.own === 'on' ? 'inherit' : hourly.own))} />

@@ -208,7 +208,7 @@ def main():
             put(tool.parent / 'slow', '')
             busy = app.call('/api/advice-ask', ask)['asking']
             step('one question at a time, and it can be stopped', busy['setup'] == a and app.call('/api/advice-ask', ask) == 422 and app.call('/api/advice-stop', {'setup': a})['asking'] is None and app.call('/api/advice?' + a)['advice'] is not None)
-        desktop = ROOT / 'target/release' / ('wavethunder-desktop.exe' if os.name == 'nt' else 'wavethunder-desktop')
+        desktop = pathlib.Path(BIN).parent / ('wavethunder-desktop.exe' if os.name == 'nt' else 'wavethunder-desktop')
         if desktop.exists():
             app.stop()
             seen = subprocess.run([str(desktop), '--check'], env={**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}, capture_output=True, text=True, timeout=60)

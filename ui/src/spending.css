@@ -1,10 +1,10 @@
 /* All of it as one band, then each session on the same idea. Orange is what bought nothing. */
 .spending { --fine: #55808f; --full: var(--idle); --idle-2: #c9741f; }
-.spent-all { display: flex; gap: 3px; margin-top: 26px; }
-.spent-all > div { flex: 1 1 0; min-width: 150px; } .spent-all i { display: block; height: 64px; background: var(--of); }
-.spent-all > div:first-child i { border-radius: 10px 0 0 10px; } .spent-all > div:last-child i { border-radius: 0 10px 10px 0; }
-.spent-all .fine { --of: var(--fine); } .spent-all .full { --of: var(--full); } .spent-all .idle { --of: var(--idle-2); }
-.spent-all p { margin-top: 8px; } .spent-all b { display: block; font-size: 20px; font-weight: 720; font-stretch: 106%; line-height: 1.25; } .spent-all small { display: block; font-size: 14px; line-height: 1.35; color: var(--soft); }
+.spent-all { display: flex; gap: 3px; height: 64px; margin-top: 26px; } .spent-all i { flex: 1 1 0; min-width: 3px; background: var(--of); }
+.spent-all i:first-child { border-radius: 10px 0 0 10px; } .spent-all i:last-child { border-radius: 0 10px 10px 0; } .spent-all i:only-child { border-radius: 10px; }
+.spending .fine { --of: var(--fine); } .spending .full { --of: var(--full); } .spending .idle { --of: var(--idle-2); }
+.spent-parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 16px; } .spent-parts li { padding-left: 14px; border-left: 4px solid var(--of); }
+.spent-parts b { display: block; font-size: 20px; font-weight: 720; font-stretch: 106%; line-height: 1.25; } .spent-parts small { display: block; max-width: 44ch; font-size: 14px; line-height: 1.4; color: var(--soft); } .spent-parts em { font-style: normal; color: var(--text); }
 .spent { margin-top: 30px; }
 .spent li { display: grid; grid-template-columns: minmax(200px, 290px) minmax(0, 1fr) 132px; gap: 24px; padding: 14px 0 15px; border-top: 1px solid var(--line); }
 .spent-who { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 0 10px; min-width: 0; } .spent-who > b { flex-basis: 100%; font-size: 16px; font-weight: 660; line-height: 1.3; overflow-wrap: anywhere; }

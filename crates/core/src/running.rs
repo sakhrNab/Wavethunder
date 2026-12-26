@@ -83,13 +83,13 @@ fn read(list: &Value, projects: &[Project]) -> Vec<Running> {
     out
 }
 
-/// Newest first. Empty as well when Claude Code cannot be asked.
-pub fn running(home: &Path, projects: &[Project]) -> Vec<Running> {
+/// Newest first. Nothing when Claude Code did not answer, which on a busy computer happens.
+pub fn running(home: &Path, projects: &[Project]) -> Option<Vec<Running>> {
     // Claude Code keeps a note here for each open session. Without the folder there is nothing to ask about.
     if !home.join(".claude/sessions").is_dir() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    ask(home).map_or_else(Vec::new, |v| read(&v, projects))
+    ask(home).map(|v| read(&v, projects))
 }
 
 #[cfg(test)]
