@@ -140,11 +140,11 @@ export const refOf = (x: Line | 'ask' | 'hourly') => refId({ control: 'limit', k
 
 /** How long until then or since, in the words of a person. */
 export function span(secs: number): string {
-  const [m, h, d] = [Math.round(secs / 60), Math.round(secs / 3600), Math.floor(secs / 86_400)]
+  const [m, h] = [Math.round(secs / 60), Math.round(secs / 3600)]
+  const [d, rest] = [Math.floor(h / 24), h % 24]
   if (m < 1) return 'less than a minute'
   if (m < 60) return `${m} ${m === 1 ? 'minute' : 'minutes'}`
   if (h < 48) return `${h} ${h === 1 ? 'hour' : 'hours'}`
-  const rest = Math.round((secs - d * 86_400) / 3600)
   return `${d} days${rest > 0 ? ` and ${rest} ${rest === 1 ? 'hour' : 'hours'}` : ''}`
 }
 export const day = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: 'long', hour: 'numeric', minute: '2-digit' }).replace(' at ', ', ')

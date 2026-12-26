@@ -143,7 +143,7 @@ function Sessions({ g, list, load, fates, act, busy, names, ...lines }: Lines & 
                 {s.context > 0 ? <><i className={`full${over ? ' over' : ''}`} style={{ width: x(s.context) }} /><b style={{ left: x(s.context) }}>{k(s.context)}</b></> : <small>not known yet</small>}
               </div>
               <div className="watched-acts">
-                {pass && fate === 'handover' && <small>{plural(pass.calls, 'more call')}</small>}
+                {pass && fate === 'handover' && <small>{plural(pass.calls, 'call')} left</small>}
                 {s.stopped && s.alone && <Button disabled={busy} label={`Let ${s.name} go on`} onClick={() => act(() => wakeRun(s.id))}>Let it go on</Button>}
                 {live && fate === 'handover' && !pass && <Button disabled={busy} label="It may make ten more calls in the next half hour" onClick={() => act(() => guardOwn({ what: 'pass', session: s.id, calls: 10 }))}>10 more calls</Button>}
                 {live && saving && fate !== 'still' && <Button variant={g.first === s.id ? 'primary' : 'quiet'} disabled={busy} label="Keeps the usual number of subagents, on any model, while the others save" onClick={() => act(() => guardOwn({ what: 'first', session: g.first === s.id ? null : s.id }))}>{g.first === s.id ? 'Goes first' : 'Put first'}</Button>}
@@ -243,7 +243,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard, o
           <h1>{title}</h1>
           <p className="lead">
             {g.week && <>Read {span(g.now - g.week.read_at)} ago. The week starts again on {day(g.week.resets_at)}, in {span(g.week.resets_at - g.now)}. </>}
-            <b>{live ? (stops ? `${stops}.` : 'Nothing is held back.') : off && g.in_place ? `The guard is off${g.off ? ` until ${day(g.off)}` : ''}, so nothing is stopped.` : 'The guard is not in place, so nothing is stopped.'}</b>
+            <b>{live ? (stops ? `${stops}.` : watched.data ? 'Nothing is held back.' : '') : off && g.in_place ? `The guard is off${g.off ? ` until ${day(g.off)}` : ''}, so nothing is stopped.` : 'The guard is not in place, so nothing is stopped.'}</b>
             {one && <> These lines are only for <b>{one.name}</b>. The guard follows them from its next call on, without Apply.</>}
           </p>
         </div>

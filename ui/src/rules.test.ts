@@ -60,3 +60,7 @@ test('times and amounts are said in words', () => {
   expect([20, 60, 1740, 7200, 3 * 86_400 + 7200].map(span)).toEqual(['less than a minute', '1 minute', '29 minutes', '2 hours', '3 days and 2 hours'])
   expect([1_076_616_049, 368_000_000, 1200].map(tokens)).toEqual(['1.1 billion', '368 million', '1 thousand'])
 })
+
+test('a time never says 24 hours beside its days', () => {
+  expect([20, 3000, 3 * 3600, 3 * 86_400 - 20, 4 * 86_400 + 3700].map(span)).toEqual(['less than a minute', '50 minutes', '3 hours', '3 days', '4 days and 1 hour'])
+})
