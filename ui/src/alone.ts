@@ -1,6 +1,7 @@
 /** One session seen as a project of its own: what holds in the project is its default, and what differs is kept in a
  *  file only its start command names. */
 import { ADDITIVE, type Drafts, GLOBAL, type Ground, type Project, type Ref, type Setup, type State, type Switch, refId, stateOf, unset } from './model'
+import { isGuards } from './rules'
 
 /** What differs in one session, per switch. */
 export type Picks = Readonly<Record<string, State>>
@@ -36,6 +37,6 @@ export const differing = (picks: Picks, ground: Ground): Picks => Object.fromEnt
   return state !== 'inherit' && state !== up
 }))
 
-/** Choices made after an open session began cannot be in it yet. */
-export const since = (o: Own | undefined, opened: number) => (o?.picks ?? []).filter((p) => p.at > opened).length
+/** Choices made after an open session began cannot be in it yet. The guard's lines are: it reads them at every call. */
+export const since = (o: Own | undefined, opened: number) => (o?.picks ?? []).filter((p) => p.at > opened && !isGuards(refId(p))).length
 export const draftsForOne = (project: string, picks: Picks): Drafts => ({ [project]: picks })

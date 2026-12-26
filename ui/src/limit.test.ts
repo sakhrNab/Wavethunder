@@ -64,5 +64,7 @@ test('one session weighs less only by its own choices, and a limit weighs nothin
 test('a choice made after a session was opened is not in it yet', () => {
   const own = { session: 's', project: 'p', made_at: 1, started: true, command: '', picks: [{ control: 'skill' as const, key: 'a', state: 'off' as const, at: 5 }, { control: 'skill' as const, key: 'b', state: 'off' as const, at: 20 }] }
   expect([since(own, 10), since(own, 30), since(undefined, 0)]).toEqual([1, 0, 0])
+  // The guard reads its lines at every call.
+  expect(since({ ...own, picks: [{ control: 'limit', key: 'WAVETHUNDER_WEEK_PAUSE', state: '=97', at: 20 }] }, 10)).toBe(0)
   expect(picksOf(own)).toEqual({ 'skill:a': 'off', 'skill:b': 'off' })
 })

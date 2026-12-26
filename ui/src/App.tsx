@@ -153,7 +153,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const select = (next: string) => { remember('project', next); setId(next) }
   const one = useOne({ project, running, sessions: setup.data?.sessions ?? [], version, queue })
   /** The pages about what a session loads can speak of one session. The others tell of every one there was. */
-  const canOne = page === 'strike' || page === 'limits' || (page === 'setup' && kind !== 'session')
+  const canOne = page === 'strike' || page === 'limits' || page === 'guard' || (page === 'setup' && kind !== 'session')
   const inOne = one.id !== null && canOne
   const open = (next: Page) => { remember('page', next); setPage(next); setTarget(null) }
   const openKind = (next: string) => { const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
@@ -313,7 +313,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
           {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} sheet={sheet} />}
           {page === 'limits' && <LimitsPage key={`${project.id}.${one.id ?? ''}`} {...screen} />}
           {page === 'advice' && <AdvicePage {...all} busy={busy} />}
-          {page === 'guard' && <GuardPage key={project.id} {...all} guard={guard} />}
+          {page === 'guard' && <GuardPage key={`${project.id}.${one.id ?? ''}`} {...screen} guard={guard} />}
           {page === 'spending' && <SpendingPage {...all} />}
           {page === 'news' && <NewsPage {...all} fresh={fresh} list={arrived} busy={busy} again={fresh.retry} toTimeline={() => open('time')} />}
           {page === 'time' && <TimelinePage {...screen} busy={busy} way={way} goTo={setAsk} />}

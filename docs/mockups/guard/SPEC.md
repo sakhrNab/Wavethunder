@@ -30,8 +30,17 @@ Two pages.
    only adds what Claude Code cannot do: how many in an hour, and less of it when the week runs low.
 7. **One guard at a time.** Another hook that refuses calls because of tokens is found by what its script does, not by its name.
    Putting this guard in place takes the other one out in the same version: its hook, its status line and its background jobs. Undo brings all of it back.
+   A job that is not loaded at the moment counts too, because it would come back at the next sign-in.
 8. **What only a person can do** is kept in Wavethunder's own folder: off, who goes first, a few more calls for one session. It works at once,
    without Apply. The guard refuses every tool call that touches that file or its own numbers. That stops slips, not a session that sets out to get around it.
+
+9. **A short wait is also a plain one.** A command that begins with a sleep of 10 seconds or more counts, not only a loop. Starting a program and
+   giving it two seconds does not.
+
+## Not in it
+
+- Stopping a run in the middle of an answer. The guard acts at the next tool call, so a run that only writes text finishes that text.
+- Codex. The week, the sessions and the hook are Claude Code's.
 
 ## Before it is put in place
 

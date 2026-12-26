@@ -1,5 +1,6 @@
 /** The usage guard: the week on its way up through four lines, and what these lines mean for every session that is open.
  *  A line can be dragged, and the sessions below answer at once. Nothing is stopped by looking at it. */
+import { forOne } from './alone'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
 import { askWeek, guardOwn, useLimits, useWatched, wakeRun } from './api'
@@ -188,32 +189,36 @@ function PlaceIt({ g, drafts, setDrafts, touched, act }: Pick<ScreenProps, 'draf
 
 const Few = ({ title, children }: { title: string; children: ReactNode }) => <section className="limit"><header><h2>{title}</h2></header>{children}</section>
 
-export function GuardPage({ project, names, drafts, setDrafts, version, guard }: ScreenProps & { guard: Load<GuardData> }) {
+export function GuardPage({ project, names, drafts, setDrafts, version, guard, one, running }: ScreenProps & { guard: Load<GuardData> }) {
   const [scope, setScope] = useState<'all' | 'here'>('all')
   const [held, setHeld] = useState<Held>({})
   const [turn, setTurn] = useState(0)
   const [busy, setBusy] = useState(false)
   const [trouble, setTrouble] = useState('')
-  const id = scope === 'all' ? GLOBAL : project.id
+  const id = scope === 'all' && !one ? GLOBAL : project.id
   const load = useLimits(id, version)
+  /** Whether the week may be looked up is one switch for everything. */
+  const wide = useLimits(GLOBAL, version)
   const watched = useWatched(`${version}.${turn}`)
   const g = guard.data
-  const by = useMemo(() => new Map((load.data?.limits ?? []).map((l) => [l.key, l])), [load.data])
+  const by = useMemo(() => new Map((load.data?.limits ?? []).map((l) => [l.key, one ? forOne(l) : l])), [load.data, one])
   /** What only a person can do counts at once, so the page asks again how things are. */
   const act = (work: () => Promise<unknown>) => {
     setBusy(true)
     setTrouble('')
     work().catch((e: Error) => setTrouble(e.message)).finally(() => { setBusy(false); setTurn((n) => n + 1); guard.retry() })
   }
-  if (!g || !load.data) return <main className="limits guard scroll"><header><div><h1>Guard</h1><Reading what="Reading how much of the week is used." load={g ? load : guard} /></div></header></main>
+  const ask = wide.data?.limits.find((l) => l.key === KEY.ask)
+  if (!g || !load.data || !ask) return <main className="limits guard scroll"><header><div><h1>Guard</h1><Reading what="Reading how much of the week is used." load={g ? load : guard} /></div></header></main>
 
-  const at: Place = { setup: id, drafts, setDrafts, one: false }
-  const was = rulesWith(g.rules, by, id, {})
+  const at: Place = { setup: id, drafts, setDrafts, one: !!one }
+  // What is chosen for one session counts at once: the guard reads it at its next call.
+  const was = rulesWith(g.rules, by, id, one ? drafts : {})
   const rules = rulesWith(g.rules, by, id, drafts, held)
   const lines: Lines = { by, rules, was, held, setHeld, at }
-  const list = (watched.data ?? []).filter((s) => id === GLOBAL || s.project === id)
+  const list = (watched.data ?? []).filter((s) => (one ? s.id === one.id : id === GLOBAL || s.project === id))
   const percent = g.week?.percent ?? null
-  const fates = new Map(list.map((s) => [s.id, fateOf(s, rulesOf(s, was, rules), percent)]))
+  const fates = new Map(list.map((s) => [s.id, fateOf(s, one ? rules : rulesOf(s, was, rules), percent)]))
   const sorted = [...list].sort((a, b) => ORDER.indexOf(fates.get(a.id)!) - ORDER.indexOf(fates.get(b.id)!) || b.context - a.context)
   const count = (f: Fate) => [...fates.values()].filter((x) => x === f).length
   const [refused, waiting, ceiling, still] = [count('refused'), count('waits'), count('handover'), count('still')]
@@ -227,7 +232,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
   const stops = what.filter(Boolean).join(' and ')
   const title = g.week === null ? 'How full the week is, is not known yet' : live && paused ? `Paused until ${day(g.week.resets_at)}` : `${Math.round(g.week.percent)}% of the week is used`
   const preview = sorted.find((s) => s.busy && s.context > 0) ?? sorted[0]
-  const [ask, model, once, hour, wait] = [KEY.ask, MODEL, AT_ONCE, KEY.per_hour, KEY.wait].map((x) => by.get(x)!) as [Limit, Limit, Limit, Limit, Limit]
+  const [model, once, hour, wait] = [MODEL, AT_ONCE, KEY.per_hour, KEY.wait].map((x) => by.get(x)!) as [Limit, Limit, Limit, Limit]
   const lineWaits = stateOf(lineOf(g), GLOBAL, drafts)
   const busiest = Math.max(0, ...list.map((s) => s.begun))
 
@@ -239,27 +244,28 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
           <p className="lead">
             {g.week && <>Read {span(g.now - g.week.read_at)} ago. The week starts again on {day(g.week.resets_at)}, in {span(g.week.resets_at - g.now)}. </>}
             <b>{live ? (stops ? `${stops}.` : 'Nothing is held back.') : off && g.in_place ? `The guard is off${g.off ? ` until ${day(g.off)}` : ''}, so nothing is stopped.` : 'The guard is not in place, so nothing is stopped.'}</b>
+            {one && <> These lines are only for <b>{one.name}</b>. The guard follows them from its next call on, without Apply.</>}
           </p>
         </div>
         <div className="guard-acts">
-          <Segmented label="Where these lines hold" value={scope} options={[{ value: 'all', label: 'Every project' }, { value: 'here', label: names.get(project.id)! }]} onChange={(v) => { setHeld({}); setScope(v) }} />
-          {g.in_place && <Segmented label="The guard" value={off ? (g.off ? 'hour' : 'off') : 'on'} options={[{ value: 'on', label: 'On' }, { value: 'hour', label: 'Off for an hour' }, { value: 'off', label: 'Off' }]} onChange={(v) => act(() => guardOwn({ what: 'off', minutes: v === 'on' ? null : v === 'hour' ? 60 : 0 }))} />}
+          {!one && <Segmented label="Where these lines hold" value={scope} options={[{ value: 'all', label: 'Every project' }, { value: 'here', label: names.get(project.id)! }]} onChange={(v) => { setHeld({}); setScope(v) }} />}
+          {g.in_place && !one && <Segmented label="The guard" value={off ? (g.off ? 'hour' : 'off') : 'on'} options={[{ value: 'on', label: 'On' }, { value: 'hour', label: 'Off for an hour' }, { value: 'off', label: 'Off' }]} onChange={(v) => act(() => guardOwn({ what: 'off', minutes: v === 'on' ? null : v === 'hour' ? 60 : 0 }))} />}
         </div>
       </header>
       {trouble && <p className="guard-trouble" role="alert">{trouble}</p>}
-      {!g.in_place && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} touched={!off && stops ? `As the lines stand, ${stops} right after Apply.${paused ? ' Move the pause up first, or start with it off.' : ''}` : ''} />}
+      {!g.in_place && !one && <PlaceIt g={g} drafts={drafts} setDrafts={setDrafts} act={act} touched={!off && stops ? `As the lines stand, ${stops} right after Apply.${paused ? ' Move the pause up first, or start with it off.' : ''}` : ''} />}
 
       {g.week ? <WeekPlot g={g} {...lines} /> : (
         <section className="week-none"><p>Claude Code tells it after the first answer of a session, once the line in the terminal is this one. You can also have it looked up now.</p><Button icon="refresh" disabled={g.asking} onClick={() => act(askWeek)}>{g.asking ? 'Looking it up' : 'Look it up now'}</Button></section>
       )}
-      {GATES.some((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined) && <p className="guard-moved">{GATES.filter((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined).map((x) => <span key={x}><b>{NAMES[x]}</b><Stand l={by.get(KEY[x])!} {...at} /></span>)}</p>}
+      {!one && GATES.some((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined) && <p className="guard-moved">{GATES.filter((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined).map((x) => <span key={x}><b>{NAMES[x]}</b><Stand l={by.get(KEY[x])!} {...at} /></span>)}</p>}
 
       <section className="limit watched-block">
         <header><h2>{stops ? `${stops[0]!.toUpperCase()}${stops.slice(1)}` : list.length ? `${live ? 'All' : 'It would let all'} ${plural(list.length, 'open session')} go on` : 'Open sessions'}</h2>
           {(['context_warn', 'context_stop'] as const).map((x) => drafts[id]?.[`limit:${KEY[x]}`] !== undefined && <Stand key={x} l={by.get(KEY[x])!} {...at} />)}
         </header>
         <p>The bar is what a session reads again with every answer. {ceiling > 0 && !paused ? 'Past the ceiling it may only write a handover.' : 'From the ceiling on, only a handover can be written.'}{still > 0 && ` ${plural(still, 'run stands', 'runs stand')} still already, because another program stopped ${still === 1 ? 'it' : 'them'}.`}</p>
-        <Sessions g={g} list={sorted} load={watched} fates={fates} act={act} busy={busy} names={names} {...lines} />
+        {one && !list.length && !running.some((r) => r.id === one.id) ? <p>This session is not open. The lines wait for it.</p> : <Sessions g={g} list={sorted} load={watched} fates={fates} act={act} busy={busy} names={names} {...lines} />}
       </section>
 
       <div className="limit-pair">
@@ -268,7 +274,7 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
             <p>How many one session may start in an hour.{busiest > 0 && ` The most in the last hour: ${busiest}.`} Less while the week is being saved.</p>
             <Choice l={hour} {...at} />
           </Block>
-          <Block l={once} {...at}><p>The same limit as on the page Limits. Claude Code keeps it itself, with or without the guard.</p><Choice l={once} {...at} /></Block>
+          <Block l={once} {...at}><p>The same limit as on the page Limits. Claude Code keeps it itself, with or without the guard{one ? ', and only if the session is started with the command below' : ''}.</p><Choice l={once} {...at} /></Block>
           <Block l={model} {...at}><Choice l={model} {...at} /></Block>
         </div>
         <div>
@@ -276,26 +282,26 @@ export function GuardPage({ project, names, drafts, setDrafts, version, guard }:
             <p>Whoever waits in short steps wakes up for each, and reads the whole conversation again. A shorter wait is refused, with the advice to wait in one call.</p>
             <Choice l={wait} {...at} />
           </Block>
-          <Few title="Line in the terminal">
+          {!one && <Few title="Line in the terminal">
             <p>{lineWaits === 'on' ? 'Under the input of every session:' : g.other_line ? 'Another line stands there now. This one would take its place:' : 'It would stand under the input of every session:'}</p>
             {preview && <p className="terminal"><Icon name="bolt" size={14} />{preview.line.map(([tone, text], i) => <span key={i} className={`says-${tone}`}>{text}</span>)}</p>}
             <Switch on={loads(lineWaits)} label="Line in the terminal" onChange={(v) => setDrafts(pick(drafts, GLOBAL, lineOf(g), v ? 'on' : 'inherit'))} />
-          </Few>
+          </Few>}
         </div>
       </div>
 
-      <div className="limit-pair">
+      {!one && <div className="limit-pair">
         <Few title="Where the number comes from">
           <p>Claude Code gives it to the line in the terminal after every answer, and keeps a copy of its own. Wavethunder reads those two and sends nothing. It never reads your sign-in.</p>
           <div className="guard-ask"><Switch on={loads(stateOf(ask, GLOBAL, drafts))} label="Have Claude Code look it up" onChange={(v) => setDrafts(pick(drafts, GLOBAL, ask, v ? 'on' : ownState(ask, GLOBAL, {}) === 'on' ? 'inherit' : ask.own))} /><p><b>Have Claude Code look it up when it is older than 10 minutes.</b> It then asks Anthropic with its own sign-in, as if you typed /usage. That costs no tokens.</p></div>
-          <Button icon="refresh" disabled={g.asking || busy} onClick={() => act(askWeek)}>{g.asking ? 'Looking it up' : 'Look it up once, now'}</Button>
+          <Button icon="refresh" disabled={g.asking || busy} onClick={() => act(askWeek)}>{g.asking ? 'Looking it up' : 'Look it up now'}</Button>
         </Few>
         <Few title="What only you can do">
           <p>Switch the guard off, put one session first, or give a session past its ceiling ten more calls. You do it here, and it counts at once. If Claude tries to change any of it, or the lines above, the guard refuses that too. This stops slips, not a program that sets out to get around it.</p>
           {g.in_place && <Button disabled={waitsForPlace(drafts) !== undefined} onClick={() => setDrafts(takeOut(drafts, g))}>Take the guard out</Button>}
           {g.in_place && <p>The guard you had before comes back when you undo the version that put this one in.</p>}
         </Few>
-      </div>
+      </div>}
     </main>
   )
 }

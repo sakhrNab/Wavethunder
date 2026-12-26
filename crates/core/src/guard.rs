@@ -425,10 +425,24 @@ fn helper_model(input: &Value, home: &Path, cwd: &Path, of_session: &str) -> Str
     if plain { pinned(cwd).or_else(|| pinned(home)).unwrap_or_default() } else { String::new() }
 }
 
-/// How long a command waits in a loop, in seconds. `None`: it does not. `u64::MAX`: as long as it takes.
+/// A command that begins with a sleep only waits before it looks. Shorter than this it gives a program time to start.
+const START: u64 = 10;
+
+/// `20`, `20s`, `2m` or `1h` in seconds.
+fn seconds(word: &str) -> Option<u64> {
+    let (n, by) = match word.as_bytes().last()? {
+        b's' => (&word[..word.len() - 1], 1),
+        b'm' => (&word[..word.len() - 1], 60),
+        b'h' => (&word[..word.len() - 1], 3600),
+        _ => (word, 1),
+    };
+    n.parse::<u64>().ok()?.checked_mul(by)
+}
+
+/// How long a command waits, in a loop or before anything else, in seconds. `None`: it does not. `u64::MAX`: as long as it takes.
 pub fn waits(command: &str) -> Option<u64> {
     let words: Vec<&str> = command.split(|c: char| c.is_whitespace() || ";()\"'`".contains(c)).filter(|w| !w.is_empty()).collect();
-    let after = |w: &str| words.iter().zip(words.iter().skip(1)).find(|(a, _)| **a == w).and_then(|(_, b)| b.trim_end_matches('s').parse::<u64>().ok());
+    let after = |w: &str| words.iter().zip(words.iter().skip(1)).find(|(a, _)| **a == w).and_then(|(_, b)| seconds(b));
     let sleep = after("sleep")?;
     if let Some(n) = after("alarm") {
         return Some(n);
@@ -446,7 +460,12 @@ pub fn waits(command: &str) -> Option<u64> {
         };
         return Some(sleep.saturating_mul(rounds.max(0) as u64));
     }
-    (loops("until") || loops("while")).then_some(u64::MAX)
+    if loops("until") || loops("while") {
+        return Some(u64::MAX);
+    }
+    // Changing the folder first makes no difference.
+    let first = command.split([';', '\n']).flat_map(|p| p.split("&&")).map(str::trim).find(|p| !p.is_empty() && !p.starts_with("cd "))?;
+    (first.starts_with("sleep ") && sleep >= START).then_some(sleep)
 }
 
 /// A command that only looks at something small.
@@ -859,9 +878,10 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_is_as_long_as_its_loop() {
+    fn a_wait_is_as_long_as_its_loop_or_its_sleep() {
         for (c, n) in [
-            ("sleep 5", None), ("make test", None), ("until test -f a; do sleep 30; done", Some(u64::MAX)),
+            ("sleep 5", None), ("sleep 5; curl x", None), ("make & sleep 30; curl x", None), ("make test", None),
+            ("sleep 20", Some(20)), ("sleep 2m && tail log", Some(120)), ("cd /p && sleep 60s; tail log", Some(60)), ("until test -f a; do sleep 30; done", Some(u64::MAX)),
             ("perl -e 'alarm 570; exec @ARGV' bash -c 'until x; do sleep 30; done'", Some(570)),
             ("for i in $(seq 10); do sleep 6; done", Some(60)), ("for i in $(seq 1 5); do sleep 10; done", Some(50)),
             ("for i in 1 2 3 4; do sleep 15; done", Some(60)), ("for f in *.txt; do sleep 1; done", None),

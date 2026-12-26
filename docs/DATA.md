@@ -13,6 +13,19 @@ One SQLite file on this computer, readable by its owner only:
 is what made the app slow: names of tools and hook scripts, counts and times per log, never a word of a conversation. A
 log is read again only after it changed. The file may be deleted at any time; the next start is then slow once.
 
+The usage guard keeps its own few files there, because it runs inside Claude Code's calls, where opening the database would be too slow:
+
+| File | What it holds |
+|---|---|
+| `week.json` | the last weekly percentages with their time, when the week starts again, and a short mark that tells one account from another |
+| `guard.json` | what only you decide: off until when, which session goes first, extra calls for a session |
+| `guard/log.jsonl` | when the guard refused, held or noted something, in which session and by which rule. Never what the call was. Cut when it passes 4 MB |
+| `guard/state/` | per session, what the guard has said already, so that it says it once. Removed after 14 days |
+| `spent.json` | per session and ten minutes: tokens, answers, waits, small looks and subagents as counts, and the session's title |
+| `bin/wavethunder` | a copy of the program, which Claude Code calls. So the app can be moved or closed |
+
+`week.json`, `spent.json` and `guard/` may be deleted at any time. Without `guard.json` the guard is on, nobody goes first and no extra calls are left.
+
 | Table | One row is | Points to |
 |---|---|---|
 | `setups` | a project folder, or the global setup (empty path) | |
@@ -101,6 +114,40 @@ happens. A size saved for one model with `/autocompact` comes before the limit i
 Seen to work: the window, and that `env` reaches a session. The others are taken from Claude Code's docs and were not tried,
 because that needs paid answers. What past sessions did (how full, how often compacted, how many subagents at once and
 on which model) is read from their records and not stored.
+
+## The usage guard
+
+It is a hook in Claude Code's settings (`PreToolUse`, for every tool) that calls the copy of the program, and it is put there and taken
+out by Apply like every other switch. Its lines are limits, so they stand in `env` under these names. Not set means the usual number, `off` means
+never. A project, or one session, can have its own.
+
+| Line | Name | Usual |
+|---|---|---|
+| One message to you | `WAVETHUNDER_WEEK_NOTE` | 60% of the week |
+| Subagents only on small models, 2 at once, 4 an hour | `WAVETHUNDER_WEEK_SAVE` | 70% |
+| The same with 1 at once, 2 an hour | `WAVETHUNDER_WEEK_WARN` | 85% |
+| No tool call for any session | `WAVETHUNDER_WEEK_PAUSE` | 90% |
+| A note to Claude that its context is large | `WAVETHUNDER_CONTEXT_WARN` | 200k tokens |
+| Only a handover can still be written | `WAVETHUNDER_CONTEXT_STOP` | 400k tokens |
+| New subagents of one session in an hour | `WAVETHUNDER_HELPERS_PER_HOUR` | 8 |
+| Shortest wait, where the context is above 80k | `WAVETHUNDER_SHORTEST_WAIT` | 4 minutes |
+| Claude Code looks the week up every ten minutes | `WAVETHUNDER_ASK_FOR_WEEK` | off |
+| Once an hour, which session wastes most | `WAVETHUNDER_HOURLY_NOTE` | off |
+
+- **A pause ends nothing.** Where a person sits in front of the session the call is refused with the reason, and the session stays open. A
+  `claude -p` run is held inside its next call and goes on by itself. No signal is sent to any process.
+- **The weekly number** comes from what Claude Code hands to the status line and from the copy it keeps in `~/.claude.json`. Until the week starts
+  again it only grows, so an old number still counts; its age is always shown.
+- **Another guard** is recognised by what its script does. Putting this one in place takes the other one's hook, status line and
+  background jobs out in the same version. Its files stay, and Undo brings it back.
+- **If it fails, the call goes through.** That holds for a missing program, an answer it cannot read and a decision that takes longer than five seconds.
+- Claude is refused when it reaches for `guard.json` or for these names. That stops slips, not a program that sets out to get around it.
+
+Seen to work with Claude Code 2.1.358 in an invented home (`scripts/guard_with_claude.py`): refusing, holding and going on, the handover past the
+ceiling, short waits, and that a missing program stops nobody. Not tried there: the lines for subagents, which `scripts/smoke_guard.py` checks without Claude Code.
+
+**Could have been saved** on the page Spending means two things: what an answer read above 200k of context, and answers that only waited or took one
+small look. It is an estimate from the logs.
 
 ## Texts
 
