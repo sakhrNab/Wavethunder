@@ -203,6 +203,17 @@ CREATE TABLE advice_keeps (              -- the projects that need it, when it i
   setup_id INTEGER NOT NULL REFERENCES setups(id) ON DELETE CASCADE,
   PRIMARY KEY (item_id, setup_id)
 ) STRICT, WITHOUT ROWID;
+", "
+-- The usage guard: our own hook and status line, a hook of another guard it takes the place of, and its jobs.
+CREATE TABLE resources_new (
+  id INTEGER PRIMARY KEY,
+  control TEXT NOT NULL CHECK (control IN ('skill','plugin','server','mcpjson','instructions','memory','hooks','agent','limit','guard','hook','job')),
+  key TEXT NOT NULL,                     -- the exact name Claude Code uses, or the system for a job
+  UNIQUE (control, key)
+) STRICT;
+INSERT INTO resources_new SELECT id, control, key FROM resources;
+DROP TABLE resources;
+ALTER TABLE resources_new RENAME TO resources;
 "];
 
 pub struct Store {

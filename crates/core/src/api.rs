@@ -4,21 +4,23 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 use crate::{
     Project, Report,
     advice::{self, Advice, Job, Tool},
-    apply::{apply_all, choose, data_dir, edit, go_to, layers, next, recover, redo, undo, undo_only},
-    catalog, limits, own,
+    apply::{apply_all, choose, edit, go_to, layers, next, recover, redo, undo, undo_only},
+    catalog, guard, limits, own, rival,
     controls::{Ref, State, main_folder, settings_root},
     kept::Known,
     news,
     running::running,
     scan::scan_again,
+    spend::Spending,
     store::{Change, Store},
     watch::Eye,
+    week,
     Scope,
 };
 
@@ -37,6 +39,9 @@ pub struct Api {
     job: Option<Job>,
     /// Why the last question got no answer, and for which setup.
     unanswered: Option<(String, String)>,
+    spending: Spending,
+    /// When the hour was last spoken about.
+    word: i64,
 }
 
 type Reply = Result<Value, String>;
@@ -60,11 +65,17 @@ fn value(v: impl Serialize) -> Reply {
 impl Api {
     pub fn new(home: PathBuf) -> Result<Self, String> {
         // Another folder keeps a trial version away from the person's own history.
-        let data = env::var_os("WAVETHUNDER_DATA").map_or_else(|| data_dir(&home), PathBuf::from);
+        let data = crate::data(&home);
+        guard::know(&data);
         let mut store = Store::open(&data.join("wavethunder.db"))?;
         recover(&home, &data, &mut store);
+        // An updated app brings a newer guard along. Where none is in place, nothing is put there.
+        if guard::in_place(&home) {
+            let _ = guard::install(&data);
+        }
+        guard::tidy(&data);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, home, data, store })
+        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, spending: Spending::default(), word: now(), home, data, store })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {
@@ -95,6 +106,9 @@ impl Api {
             ("/api/setup", id) => self.detail(id),
             ("/api/limits", id) => self.limits(id),
             ("/api/own", _) => self.owns(),
+            ("/api/guard", id) => self.guard(id),
+            ("/api/watched", _) => self.watched(),
+            ("/api/spend", hours) => self.spend(hours),
             ("/api/running", _) => value(running(&self.home, &self.last.projects)),
             ("/api/pulse", _) => self.pulse(),
             ("/api/news", _) => self.news(),
@@ -120,6 +134,119 @@ impl Api {
             self.news()?;
         }
         Ok(json!({"stamp": self.eye.stamp, "news": self.fresh.map_or(0, |f| f.1), "ready": true}))
+    }
+
+    /// The week, the numbers in force, what only a person can do, and whether another guard is there.
+    fn guard(&self, id: &str) -> Reply {
+        let l = layers(&self.home, &self.setup(id)?);
+        let (at, person) = (now(), guard::person(&self.data));
+        let week = week::now(&self.home, &self.data, at);
+        self.spending.read_on(&self.home, &self.data, 300);
+        let begins = week.as_ref().map_or(at - 7 * 86_400, |w| w.resets_at - 7 * 86_400);
+        Ok(json!({
+            "now": at,
+            "in_place": guard::in_place(&self.home),
+            "status": guard::status_is_ours(&layers(&self.home, "").user),
+            "rules": guard::Rules::of(&l, &Value::Null),
+            "saving": guard::SAVING,
+            "last": guard::LAST,
+            "week": week,
+            "asking": week::is_asking(&self.data),
+            "points": week::points(&self.data),
+            "curve": self.spending.curve(begins),
+            "read_at": self.spending.read_at(),
+            "off": person.off,
+            "first": person.first,
+            "passes": person.passes,
+            "rival": rival::find(&self.home),
+            "said": guard::said(&self.data, at - 7 * 86_400),
+        }))
+    }
+
+    /// Every open session as the guard sees it.
+    fn watched(&self) -> Reply {
+        let open = running(&self.home, &self.last.projects);
+        let stopped = rival::stopped(&open.iter().map(|r| r.pid).collect::<Vec<_>>());
+        let one = |r: &crate::running::Running| {
+            let mut v = serde_json::to_value(r).unwrap_or_default();
+            let log = own::log(&self.home, &r.id).unwrap_or_default();
+            let cwd = self.last.projects.iter().find(|p| Some(&p.id) == r.project.as_ref()).map(|p| p.cwd.clone()).unwrap_or_default();
+            let (context, model) = guard::context(&log);
+            let (helpers, begun) = guard::helpers(&log.with_extension(""));
+            v["context"] = json!(context);
+            v["model"] = json!(model);
+            v["helpers"] = json!(helpers);
+            v["begun"] = json!(begun);
+            v["alone"] = json!(rival::is_run(&self.home, r.pid));
+            v["stopped"] = json!(stopped.contains(&r.pid));
+            v["held"] = json!(guard::held(&self.data, &r.id));
+            v["rules"] = json!(guard::Rules::for_session(&self.home, &self.data, &cwd, &r.id));
+            v
+        };
+        Ok(open.iter().map(one).collect())
+    }
+
+    fn spend(&self, hours: &str) -> Reply {
+        const SHOWN: usize = 30;
+        let hours: i64 = hours.parse().ok().filter(|h| (1..=168).contains(h)).ok_or("How many hours?")?;
+        self.spending.read_on(&self.home, &self.data, 60);
+        let all = self.spending.since(now() - hours * 3600);
+        let sum = |f: fn(&crate::spend::Slot) -> u64| all.iter().map(|s| f(&s.sum)).sum::<u64>();
+        Ok(json!({"read_at": self.spending.read_at(), "count": all.len(), "tokens": sum(|s| s.tokens), "wasted": sum(|s| s.wasted), "idle": sum(|s| s.idle), "answers": sum(|s| s.answers), "sessions": &all[..all.len().min(SHOWN)]}))
+    }
+
+    /// Once an hour, if the person wants it: which session wasted most. Called by the app while it is open.
+    pub fn hourly(&mut self) {
+        let wanted = layers(&self.home, "").own(&Ref::new(crate::controls::Control::Limit, limits::HOURLY)) == State::On;
+        if !wanted {
+            self.word = now();
+            return;
+        }
+        // Read a little ahead of the hour, so that nobody waits for it.
+        if now() - self.word >= 3300 {
+            self.spending.read_on(&self.home, &self.data, 400);
+        }
+        if now() - self.word >= 3600 {
+            self.word = now();
+            if let Some(w) = self.spending.word(now()) {
+                week::tell("Wavethunder", &w);
+            }
+        }
+    }
+
+    /// What only a person decides. It counts at once, so it does not wait for Apply.
+    fn person(&self, body: &Value) -> Reply {
+        let session = || body["session"].as_str().filter(|s| own::is_id(s)).map(str::to_string).ok_or_else(|| "Which session?".to_string());
+        let at = now();
+        match body["what"].as_str() {
+            // Minutes. 0: until it is switched on again. Nothing: on.
+            Some("off") => {
+                let minutes = body["minutes"].as_i64().map(|m| m.clamp(0, 7 * 1440));
+                guard::change(&self.data, at, |p| p.off = minutes.map(|m| if m == 0 { 0 } else { at + m * 60 }))
+            }
+            Some("first") => {
+                let who = if body["session"].is_null() { None } else { Some(session()?) };
+                guard::change(&self.data, at, |p| p.first = who)
+            }
+            Some("pass") => {
+                let who = session()?;
+                let calls = body["calls"].as_u64().unwrap_or(10).min(30) as u32;
+                guard::change(&self.data, at, |p| {
+                    p.passes.insert(who, guard::Pass { calls, until: at + 30 * 60 });
+                })
+            }
+            _ => Err("What should change?".into()),
+        }
+        .and_then(value)
+    }
+
+    /// Lets a run go on that another program stopped. Only that, and only a run without a person.
+    fn wake(&self, session: &str) -> Reply {
+        let r = running(&self.home, &self.last.projects).into_iter().find(|r| r.id == session).ok_or("That run has ended.")?;
+        if !rival::is_run(&self.home, r.pid) {
+            return Err("Only a run without a person can be woken from here.".into());
+        }
+        rival::go_on(r.pid).and_then(|()| self.watched())
     }
 
     fn news(&mut self) -> Reply {
@@ -287,6 +414,9 @@ impl Api {
                 own::choose(&self.home, &self.data, &mut self.store, &s, session, picks.into_iter().map(|p| (p.what, p.state)).collect())?;
                 self.owns()
             }),
+            "/api/guard-own" => self.person(body),
+            "/api/guard-ask" => week::ask(&self.data).map(|()| Value::Null),
+            "/api/guard-wake" => self.wake(body["session"].as_str().unwrap_or_default()),
             "/api/own-forget" => body["session"].as_str().ok_or_else(|| "Which session?".to_string()).and_then(|s| own::forget(&self.data, &self.store, s)).and_then(|()| self.owns()),
             "/api/apply" => {
                 let ids: Vec<String> = body["setups"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();

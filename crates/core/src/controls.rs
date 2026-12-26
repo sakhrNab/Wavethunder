@@ -6,11 +6,11 @@
 //! - servers from `.mcp.json`: `disabledMcpjsonServers`
 //! - connectors and all other MCP servers: the project's `disabledMcpServers` in `~/.claude.json`,
 //!   the list `/mcp` writes. A project-level `deniedMcpServers` is not enforced, so it is not used.
-//! - limits: see `limits`
+//! - limits: see `limits`; the usage guard: one hook of our own and the status line, see `guard`
 //!   Tried with Claude Code 2.1.358: that part is filed under the repository's main folder, and it
 //!   counts in every subfolder and worktree of the repository.
 
-use crate::limits;
+use crate::{guard::{self, Which}, limits, rival};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 use std::{
@@ -30,6 +30,12 @@ pub enum Control {
     Hooks,
     Agent,
     Limit,
+    /// Ours: `calls` is the hook before every tool call, `status` the line in the terminal.
+    Guard,
+    /// One hook that is not ours, by its command. It can be taken out, and Undo puts it back.
+    Hook,
+    /// A job this person's Mac runs in the background.
+    Job,
 }
 
 /// `Inherit` means this project has no entry of its own and follows the global setup.
@@ -103,7 +109,8 @@ macro_rules! words {
 }
 pub(crate) use words;
 words!(Control, Control::Skill => "skill", Control::Plugin => "plugin", Control::Server => "server", Control::McpJson => "mcpjson",
-    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Limit => "limit");
+    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Limit => "limit",
+    Control::Guard => "guard", Control::Hook => "hook", Control::Job => "job");
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Ref {
@@ -121,12 +128,19 @@ impl Ref {
 pub enum File {
     Settings,
     ClaudeJson,
+    /// Not a file: the system itself knows which jobs run.
+    Jobs,
 }
 
+/// The files that are written. Jobs are not among them.
 pub const FILES: [File; 2] = [File::Settings, File::ClaudeJson];
 
 pub fn file_of(c: Control) -> File {
-    if c == Control::Server { File::ClaudeJson } else { File::Settings }
+    match c {
+        Control::Server => File::ClaudeJson,
+        Control::Job => File::Jobs,
+        _ => File::Settings,
+    }
 }
 
 /// Everything that decides one project's setup. For the global setup, `local` is the user file.
@@ -202,16 +216,21 @@ impl Layers {
     }
 
     pub fn path(&self, home: &Path, f: File) -> PathBuf {
-        if f == File::Settings { self.settings_file() } else { home.join(".claude.json") }
+        match f {
+            File::Settings => self.settings_file(),
+            File::ClaudeJson => home.join(".claude.json"),
+            // Never there, so whoever looks finds nothing to read or to clear up.
+            File::Jobs => home.join(".claude/no-such-file"),
+        }
     }
 
     /// The part of a file that belongs to this setup: all of a settings file, one project of the other.
     pub fn part<'a>(&self, v: &'a Value, f: File) -> &'a Value {
-        if f == File::Settings { v } else { &v["projects"][&*self.key.to_string_lossy()] }
+        if f == File::ClaudeJson { &v["projects"][&*self.key.to_string_lossy()] } else { v }
     }
 
     pub fn part_mut<'a>(&self, v: &'a mut Value, f: File) -> Result<&'a mut Value, String> {
-        if f == File::Settings {
+        if f != File::ClaudeJson {
             return Ok(v);
         }
         v.get_mut("projects")
@@ -222,6 +241,10 @@ impl Layers {
 
     /// What this setup itself says.
     pub fn own(&self, r: &Ref) -> State {
+        if r.control == Control::Job {
+            // Jobs belong to the person, not to a project. For the global setup this folder is the home folder.
+            return if self.global { rival::job(&self.root, &r.key) } else { State::Inherit };
+        }
         read(if file_of(r.control) == File::ClaudeJson { &self.entry } else { &self.local }, r)
     }
 
@@ -252,7 +275,7 @@ impl Layers {
         }
         let layers: &[&Value] = if self.global { &[] } else { &[&self.shared, &self.user] };
         layers.iter().map(|l| read(l, r)).find(|s| *s != State::Inherit).unwrap_or(match r.control {
-            Control::Plugin => State::Off,
+            Control::Plugin | Control::Guard | Control::Hook | Control::Job => State::Off,
             // Nothing says so, thus Claude Code decides.
             Control::Limit => State::Inherit,
             _ => State::On,
@@ -284,6 +307,7 @@ impl Layers {
         match r.control {
             Control::Limit => limits::allows(&r.key, s),
             Control::Skill => matches!(s, State::On | State::Name | State::Manual | State::Off),
+            Control::Guard | Control::Hook | Control::Job => false,
             c if additive(c) => s == State::Off && self.effective(r, self.own(r)) != State::Off,
             _ => matches!(s, State::On | State::Off),
         }
@@ -295,7 +319,10 @@ impl Layers {
             // A global default is offered only where a project can still decide otherwise.
             return match r.control {
                 Control::Skill => vec![State::On, State::Name, State::Manual, State::Off],
-                Control::Plugin | Control::Memory | Control::Hooks => vec![State::On, State::Off],
+                Control::Plugin | Control::Memory | Control::Hooks | Control::Job => vec![State::On, State::Off],
+                Control::Guard => vec![State::On],
+                // How it stood there is only known to the version that took it out.
+                Control::Hook => vec![State::Off],
                 // A limit has no fixed states: see `allows`.
                 _ => vec![],
             };
@@ -305,7 +332,7 @@ impl Layers {
         }
         match r.control {
             Control::Skill => vec![State::Inherit, State::On, State::Name, State::Manual, State::Off],
-            Control::Limit => vec![],
+            Control::Limit | Control::Guard | Control::Hook | Control::Job => vec![],
             _ => vec![State::Inherit, State::On, State::Off],
         }
     }
@@ -345,8 +372,16 @@ pub fn read(v: &Value, r: &Ref) -> State {
         Control::Agent => listed(&v["permissions"]["deny"], &agent_rule(&r.key)),
         Control::Server => listed(&v["disabledMcpServers"], &r.key),
         Control::Limit => limits::read(v, &r.key),
+        Control::Guard if r.key == STATUS => if guard::status_is_ours(v) { State::On } else { State::Inherit },
+        Control::Guard => if guard::find(v, Which::Ours).is_empty() { State::Inherit } else { State::On },
+        Control::Hook => if guard::find(v, Which::Named(&r.key)).is_empty() { State::Off } else { State::On },
+        Control::Job => State::Inherit,
     }
 }
+
+/// The key of our status line. The other one is the hook.
+pub const STATUS: &str = "status";
+const STATUS_LINE: &str = "statusLine";
 
 fn object<'a>(v: &'a mut Value, what: &str) -> Result<&'a mut Map<String, Value>, String> {
     if v.is_null() {
@@ -454,7 +489,31 @@ pub fn write(v: &mut Value, r: &Ref, s: State) -> Result<(), String> {
             };
             Ok(())
         }
+        Control::Guard if r.key == STATUS => {
+            if on == Some(true) {
+                object(v, "The settings file")?.insert(STATUS_LINE.into(), guard::status_entry());
+            } else if guard::status_is_ours(v) {
+                object(v, "The settings file")?.shift_remove(STATUS_LINE);
+            }
+            Ok(())
+        }
+        Control::Guard if on == Some(true) => guard::put_in(object_of(v)?),
+        Control::Guard => {
+            guard::take_out(v, Which::Ours);
+            Ok(())
+        }
+        Control::Hook if on == Some(true) => Err("How that hook stood in the settings is not known. Undo brings it back.".into()),
+        Control::Hook => {
+            guard::take_out(v, Which::Named(&r.key));
+            Ok(())
+        }
+        Control::Job => Err("A job is not in the settings.".into()),
     }
+}
+
+fn object_of(v: &mut Value) -> Result<&mut Value, String> {
+    object(v, "The settings file")?;
+    Ok(v)
 }
 
 /// Exactly what stood in the file for one switch, so undo can put that back and not a lookalike.
@@ -468,8 +527,10 @@ pub struct Old {
 }
 
 impl Old {
+    /// For a hook its place does not count: someone may have added another one before it.
     pub fn same(&self, other: &Old) -> bool {
-        self.value == other.value
+        let bare = |o: &Old| o.value.as_ref().map(|v| v.as_array().filter(|a| a.iter().all(|x| x["frame"].is_object())).map_or_else(|| v.clone(), |a| a.iter().map(|x| json!([x["event"], x["frame"], x["hook"]])).collect()));
+        bare(self) == bare(other)
     }
     pub fn at(&self) -> usize {
         self.at
@@ -487,10 +548,27 @@ fn place(r: &Ref) -> (&'static [&'static str], String) {
         Control::Agent => (&["permissions", "deny"], agent_rule(&r.key)),
         Control::Server => (&["disabledMcpServers"], r.key.clone()),
         Control::Limit => (if limits::find(&r.key).is_some_and(|l| l.env) { &["env"] } else { &[] }, r.key.clone()),
+        Control::Guard | Control::Hook | Control::Job => (&[], STATUS_LINE.into()),
+    }
+}
+
+/// A hook may stand in several places, so all of them are kept.
+fn which(r: &Ref) -> Option<Which<'_>> {
+    match r.control {
+        Control::Guard if r.key != STATUS => Some(Which::Ours),
+        Control::Hook => Some(Which::Named(&r.key)),
+        _ => None,
     }
 }
 
 pub fn old(v: &Value, r: &Ref) -> Old {
+    if r.control == Control::Job {
+        return Old { value: None, at: 0, holder: false };
+    }
+    if let Some(w) = which(r) {
+        let places = guard::find(v, w);
+        return Old { at: 0, holder: false, value: (!places.is_empty()).then_some(Value::Array(places)) };
+    }
     let (path, key) = place(r);
     let holder = path.iter().fold(v, |h, p| &h[*p]);
     let found = match holder {
@@ -504,6 +582,9 @@ pub fn old(v: &Value, r: &Ref) -> Old {
 
 pub fn restore(v: &mut Value, r: &Ref, old: &Old) -> Result<(), String> {
     write(v, r, State::Inherit)?;
+    if which(r).is_some() {
+        return guard::put_back(object_of(v)?, old.value.as_ref().and_then(Value::as_array).map_or(&[], |a| a));
+    }
     if old.value.is_none() && !old.holder {
         return Ok(());
     }
@@ -560,6 +641,29 @@ mod tests {
             write(&mut v, &Ref::new(c, "x"), State::Inherit).unwrap();
         }
         assert_eq!(v, json!({"a":1}));
+    }
+
+    #[test]
+    fn our_guard_takes_the_place_of_another_and_undo_brings_all_of_it_back() {
+        let before = json!({"statusLine": {"type": "command", "command": "theirs", "padding": 0}, "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python3 old.py"}]}, {"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}]}, "model": "opus"});
+        let picks = [(Ref::new(Control::Guard, "calls"), State::On), (Ref::new(Control::Guard, STATUS), State::On), (Ref::new(Control::Hook, "python3 old.py"), State::Off)];
+        let mut v = before.clone();
+        let was: Vec<Old> = picks.iter().map(|(r, _)| old(&v, r)).collect();
+        for (r, s) in &picks {
+            write(&mut v, r, *s).unwrap();
+            assert_eq!(read(&v, r), *s);
+        }
+        assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 2);
+        let now: Vec<Old> = picks.iter().map(|(r, _)| old(&v, r)).collect();
+        // Someone adds a hook in front of ours. It is still ours.
+        let mut later = v.clone();
+        later["hooks"]["PreToolUse"].as_array_mut().unwrap().insert(0, json!({"hooks": [{"type": "command", "command": "y"}]}));
+        assert!(old(&later, &picks[0].0).same(&now[0]));
+        for ((r, _), w) in picks.iter().zip(&was) {
+            restore(&mut v, r, w).unwrap();
+        }
+        assert_eq!(v, before);
+        assert_eq!(v["hooks"].to_string(), before["hooks"].to_string());
     }
 
     #[test]

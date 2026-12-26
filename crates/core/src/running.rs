@@ -24,6 +24,8 @@ pub struct Running {
     pub project: Option<String>,
     pub name: String,
     pub busy: bool,
+    #[serde(skip)]
+    pub pid: i64,
     /// Seconds.
     pub started_at: i64,
 }
@@ -65,13 +67,14 @@ fn ask(home: &Path) -> Option<Value> {
 /// Only what has a process: a background session that ended or waits for an answer is listed without one.
 fn read(list: &Value, projects: &[Project]) -> Vec<Running> {
     let one = |x: &Value| {
-        x["pid"].as_i64()?;
+        let pid = x["pid"].as_i64()?;
         let cwd = Path::new(x["cwd"].as_str()?);
         Some(Running {
             id: x["sessionId"].as_str()?.into(),
             project: projects.iter().find(|p| p.cwd == cwd).map(|p| p.id.clone()),
             name: x["name"].as_str().unwrap_or_default().into(),
             busy: x["status"].as_str() == Some("busy"),
+            pid,
             started_at: x["startedAt"].as_i64()? / 1000,
         })
     };
