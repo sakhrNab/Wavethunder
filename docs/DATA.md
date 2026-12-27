@@ -22,7 +22,8 @@ The usage guard keeps its own few files there, because it runs inside Claude Cod
 | `guard/log.jsonl` | when the guard refused, held or noted something, in which session and by which rule. Never what the call was. Cut when it passes 4 MB |
 | `guard/state/` | per session, what the guard has said already, so that it says it once. Removed after 14 days |
 | `spent.json` | per session and ten minutes: tokens, answers, waits, small looks and subagents as counts, and the session's title |
-| `bin/wavethunder` | a copy of the program, which Claude Code calls. So the app can be moved or closed |
+| `bin/wavethunder` | a copy of the program, which Claude Code calls. So the app can be moved or closed. On a Mac it has a signature of its own, because macOS kills the app's program outside the app, and it takes the place of the one before only after it started once |
+| `bin/made-from` | only on a Mac: a sum of the program and one of its copy, so that the copy is made again only when one of them changed |
 
 `week.json`, `spent.json` and `guard/` may be deleted at any time. Without `guard.json` the guard is on, nobody goes first and no extra calls are left.
 

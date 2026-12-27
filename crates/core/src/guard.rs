@@ -17,8 +17,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env, fs,
+    hash::{DefaultHasher, Hasher},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -63,6 +65,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const LOOK: Duration = Duration::from_secs(20);
 /// Claude Code lets a call through when its hook takes longer. A week and a day, so a held run never gets there.
 const HOLD: u32 = 8 * 86_400;
+/// A new program has to start and end within this. The system looks it over the first time, which takes a moment.
+const FIRST: Duration = Duration::from_secs(10);
 
 // ---- its place in the settings
 
@@ -86,17 +90,80 @@ fn source() -> std::io::Result<PathBuf> {
     Ok(if small.is_file() { small } else { me })
 }
 
-/// Puts the program where Claude Code calls it. Not written over in place: a program that runs may not change.
+/// Puts the program where Claude Code calls it.
 pub fn install(data: &Path) -> Result<(), String> {
-    let say = |e: std::io::Error| format!("The guard could not be put in place: {e}");
-    let (from, to) = (source().map_err(say)?, at(data));
-    if from == to || fs::read(&from).map_err(say)? == fs::read(&to).unwrap_or_default() {
+    put(&source().map_err(not_put)?, &at(data))
+}
+fn not_put(e: std::io::Error) -> String {
+    format!("The guard could not be put in place: {e}")
+}
+
+/// Not written over in place: a program that runs may not change.
+/// macOS kills the app's own program outside its bundle, because its signature names files that are only there. So there
+/// the copy gets a signature of its own, and has to start once before it takes the place of the one before.
+fn put(from: &Path, to: &Path) -> Result<(), String> {
+    if from == to {
         return Ok(());
     }
-    let dir = data.join("bin");
-    fs::create_dir_all(&dir).map_err(say)?;
-    let temp = dir.join(format!(".new-{}", std::process::id()));
-    fs::copy(&from, &temp).and_then(|_| fs::rename(&temp, &to)).map_err(say)
+    let mac = cfg!(target_os = "macos");
+    let (new, there) = (fs::read(from).map_err(not_put)?, fs::read(to).unwrap_or_default());
+    // Signed, the copy is no longer the same as what it was made from. So the sums of both are kept beside it.
+    let made = to.with_file_name("made-from");
+    let sums = |copy: &[u8]| format!("{:016x} {:016x}", sum(&new), sum(copy));
+    let same = if mac { fs::read_to_string(&made).is_ok_and(|s| s == sums(&there)) } else { new == there };
+    if same {
+        return Ok(());
+    }
+    fs::create_dir_all(to.with_file_name("")).map_err(not_put)?;
+    let temp = to.with_file_name(format!(".new-{}", std::process::id()));
+    let ready = || {
+        fs::copy(from, &temp).map_err(not_put)?;
+        if mac {
+            sign(&temp)?;
+            starts(&temp)?;
+        }
+        fs::rename(&temp, to).map_err(not_put)
+    };
+    if let Err(e) = ready() {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
+    if mac {
+        // Where this cannot be written, the copy is only made once more at the next start.
+        let _ = fs::read(to).and_then(|copy| fs::write(&made, sums(&copy)));
+    }
+    Ok(())
+}
+
+fn sum(b: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    h.write(b);
+    h.finish()
+}
+
+/// A signature that names nobody and needs no bundle around it.
+fn sign(program: &Path) -> Result<(), String> {
+    let out = Command::new("/usr/bin/codesign").args(["--force", "--sign", "-", "--identifier", "com.wavethunder.guard"]).arg(program).stdin(Stdio::null()).output().map_err(not_put)?;
+    if out.status.success() { Ok(()) } else { Err(format!("The guard could not be signed, so nothing was changed: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+}
+
+/// Calls it as Claude Code does, but with nothing to judge: then it reads and writes nothing, and ends well.
+fn starts(program: &Path) -> Result<(), String> {
+    let mut child = Command::new(program).arg("guard").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(not_put)?;
+    let begun = SystemTime::now();
+    let how = loop {
+        match child.try_wait().map_err(not_put)? {
+            Some(s) if s.success() => return Ok(()),
+            Some(s) => break s.to_string(),
+            None if begun.elapsed().is_ok_and(|e| e > FIRST) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break format!("no answer in {} seconds", FIRST.as_secs());
+            }
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    Err(format!("The new guard does not start on this computer ({how}), so nothing was changed."))
 }
 
 /// Whether Claude Code calls our guard at all.
@@ -809,6 +876,80 @@ mod tests {
     }
     fn rule(s: &Say) -> &'static str {
         match s { Say::No(r, _) => r, Say::Hold(_) => "hold", Say::Yes(n) => n.first().map_or("yes", |x| x.0) }
+    }
+
+    /// Stands in for the app: `echo`, which ends well whatever it is called with, in a bundle of its own.
+    #[cfg(target_os = "macos")]
+    fn bundle(d: &Path) -> PathBuf {
+        let app = d.join("Small.app");
+        let program = app.join("Contents/MacOS/small");
+        fs::create_dir_all(program.with_file_name("")).unwrap();
+        fs::write(app.join("Contents/Info.plist"), r#"<plist version="1.0"><dict><key>CFBundleExecutable</key><string>small</string><key>CFBundleIdentifier</key><string>com.example.small</string></dict></plist>"#).unwrap();
+        fs::copy("/bin/echo", &program).unwrap();
+        assert!(codesign(&["--force", "--sign", "-"], &app));
+        program
+    }
+    #[cfg(target_os = "macos")]
+    fn codesign(args: &[&str], what: &Path) -> bool {
+        Command::new("/usr/bin/codesign").args(args).arg(what).output().unwrap().status.success()
+    }
+
+    /// Only a real identity gets a copy out of a bundle killed. Without one, the check of its signature fails just the same,
+    /// and a program with no signature at all is killed on Apple's own chips.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_runs_on_its_own_whatever_it_was_made_from() {
+        let d = temp("alone");
+        let app = bundle(&d);
+        let bare = d.join("bare");
+        fs::copy("/bin/echo", &bare).unwrap();
+        assert!(codesign(&["--remove-signature"], &bare));
+        assert_eq!(starts(&bare).is_err(), cfg!(target_arch = "aarch64"));
+        for from in [app, bare] {
+            let plain = d.join("plain");
+            fs::copy(&from, &plain).unwrap();
+            assert!(!codesign(&["--verify", "--strict"], &plain));
+            put(&from, &super::at(&d)).unwrap();
+            assert!(codesign(&["--verify", "--strict"], &super::at(&d)));
+            starts(&super::at(&d)).unwrap();
+        }
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_that_does_not_start_never_takes_the_place_of_one_that_does() {
+        let d = temp("broken");
+        put(Path::new("/bin/echo"), &super::at(&d)).unwrap();
+        let all = || fs::read_dir(d.join("bin")).unwrap().map(|e| e.unwrap().path()).map(|p| (fs::read(&p).unwrap(), p)).collect::<BTreeMap<_, _>>();
+        let before = all();
+        assert!(put(Path::new("/usr/bin/false"), &super::at(&d)).unwrap_err().contains("does not start"));
+        assert!(all() == before);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_copy_is_made_again_only_when_something_changed() {
+        use std::os::unix::fs::MetadataExt;
+        let d = temp("again");
+        let from = d.join("from");
+        fs::copy("/bin/echo", &from).unwrap();
+        // Another file each time it is made.
+        let make = || {
+            put(&from, &super::at(&d)).unwrap();
+            ["wavethunder", "made-from"].map(|n| fs::metadata(d.join("bin").join(n)).map(|m| (m.ino(), m.mtime_nsec())).unwrap())
+        };
+        let first = make();
+        assert_eq!(make(), first);
+        // Damaged, or a plain copy as it was made before.
+        fs::copy(&from, super::at(&d)).unwrap();
+        let second = make();
+        assert_ne!(second, first);
+        assert!(fs::read(super::at(&d)).unwrap() != fs::read(&from).unwrap());
+        fs::copy("/usr/bin/true", &from).unwrap();
+        assert_ne!(make(), second);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
