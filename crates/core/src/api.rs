@@ -78,7 +78,7 @@ impl Api {
         }
         guard::tidy(&data);
         // The page asks for a scan first thing, so opening does not wait for one.
-        Ok(Self { last: Report { generated: 0, projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, spending: Spending::default(), word: now(), open: Mutex::default(), home, data, store })
+        Ok(Self { last: Report { generated: 0, names: Default::default(), projects: Vec::new(), features: crate::editions::FEATURES }, known: Known::open(&data), eye: Eye::default(), fresh: None, job: None, unanswered: None, spending: Spending::default(), word: now(), open: Mutex::default(), home, data, store })
     }
 
     fn project(&self, id: &str) -> Result<Option<&Project>, String> {

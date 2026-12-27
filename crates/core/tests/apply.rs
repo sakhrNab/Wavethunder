@@ -75,6 +75,24 @@ fn one_project_changes_and_nothing_else_does_then_undo_restores_it() {
 }
 
 #[test]
+fn a_tool_is_blocked_by_its_name_next_to_other_rules_and_comes_back() {
+    let h = Home::new("tool");
+    let (a, data) = (h.path("a"), data_dir(&h.0));
+    fs::create_dir_all(h.0.join("a/.claude")).unwrap();
+    let was = json!({"permissions":{"deny":["Bash(rm *)", "Agent(Explore)"], "allow":["Read"]}});
+    h.put("a/.claude/settings.local.json", &was);
+    let mut s = Store::in_memory().unwrap();
+    choose(&h.0, &mut s, &a, vec![(Ref::new(Control::Tool, "Workflow"), Some(State::Off)), (Ref::new(Control::Tool, "mcp__easel"), Some(State::Off))]).unwrap();
+    let out = apply(&h.0, &data, &mut s, &a).unwrap();
+    assert_eq!((out.done.len(), out.problems.len()), (2, 0));
+    let mut deny: Vec<String> = serde_json::from_value(h.json("a/.claude/settings.local.json")["permissions"]["deny"].clone()).unwrap();
+    deny.sort();
+    assert_eq!(deny, ["Agent(Explore)", "Bash(rm *)", "Workflow", "mcp__easel"]);
+    assert!(undo(&h.0, &data, &mut s).unwrap().problems.is_empty());
+    assert_eq!(h.json("a/.claude/settings.local.json"), was);
+}
+
+#[test]
 fn undo_leaves_a_later_change_alone() {
     let h = Home::new("later");
     let (a, data) = (h.path("a"), data_dir(&h.0));

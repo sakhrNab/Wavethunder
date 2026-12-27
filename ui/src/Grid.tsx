@@ -2,14 +2,14 @@
  *  light, the more tokens; pressing it switches that thing in that project. */
 import { Fragment, useMemo, useState } from 'react'
 import type { ScreenProps } from './App'
-import { ENOUGH, FAMILY_LABEL, type Drafts, type Family, type Kinds, type Project, SCOPE_LABEL, type Source, type Switch as Sw, flip, flipOne, inProject, isOn, k, live as liveTokens, loads, noSwitch, plural, refId, startupSources, stateOf, sum, targetOf, unusedTool, totals } from './model'
+import { ENOUGH, FAMILY_LABEL, type Drafts, type Family, type Kinds, type Part, type Project, SCOPE_LABEL, partOf, type Source, type Switch as Sw, flip, flipOne, inProject, isOn, k, live as liveTokens, loads, noSwitch, plural, refId, startupSources, stateOf, sum, targetOf, unusedTool, totals } from './model'
 import { Button, Icon, type IconName, Locked, Name, Segmented, Switch } from './ui/controls'
 import { short, useLever } from './ui/parts'
 import './grid.css'
 
 const FAMILIES: Family[] = ['tools', 'skills', 'rules', 'hooks', 'core']
-const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
-interface Line { id: string; name: string; note: string; family: Family; /** The list behind a line that stands for several things. */ list: Kinds; at: (p: Project) => Source[]; /** The one switch behind a global line, and what it weighs where it loads. */ sw?: Sw | undefined; size?: number }
+const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'tool' }
+interface Line { id: string; name: string; note: string; family: Family; /** The list behind a line that stands for several things. */ list: Kinds; /** The part of that list it stands for. */ part?: Part | undefined; at: (p: Project) => Source[]; /** The one switch behind a global line, and what it weighs where it loads. */ sw?: Sw | undefined; size?: number }
 
 const isMemory = (s: Source) => s.items[0]?.kind === 'memory'
 const listOf = (s: Source): Kinds => (s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds) ?? 'skill')
@@ -28,15 +28,17 @@ export function linesOf(ps: Project[], here: Project): Line[] {
   }
   const draw = (id: string) => startupSources(here).find((s) => s.id === id)?.tokens ?? 0
   const all = [
-    ...[...weight.values()].sort((a, b) => draw(b.s.id) - draw(a.s.id) || b.total - a.total).map(({ s }): Line => ({ id: s.id, name: short(s), note: '', family: s.family, list: listOf(s), at: (p) => startupSources(p).filter((x) => x.id === s.id), sw: single(s), size: s.tokens })),
+    ...[...weight.values()].sort((a, b) => draw(b.s.id) - draw(a.s.id) || b.total - a.total).map(({ s }): Line => ({ id: s.id, name: short(s), note: '', family: s.family, list: listOf(s), part: s.items[0] && partOf(s.items[0]), at: (p) => startupSources(p).filter((x) => x.id === s.id), sw: single(s), size: s.tokens })),
     { id: 'own:memory', name: 'Memory', note: '', family: 'rules' as const, list: 'memory' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'project' && isMemory(s)) },
-    ...OWN.map(([family, name, list]): Line => ({ id: `own:${family}`, name, note: '', family, list, at: (p) => startupSources(p).filter((s) => s.scope === 'project' && s.family === family && !isMemory(s) && !weight.has(s.id)) })),
-    { id: 'rest', name: SCOPE_LABEL.rest, note: 'Measured, without a name', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'rest') },
-    { id: 'fixed', name: 'Listed in the log', note: 'Its own tools and helpers', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'fixed') },
+    ...OWN.map(([family, name, list]): Line => ({ id: `own:${family}`, name, note: '', family, list, part: 'project', at: (p) => startupSources(p).filter((s) => s.scope === 'project' && s.family === family && !isMemory(s) && !weight.has(s.id)) })),
+    { id: 'rest', name: SCOPE_LABEL.rest, note: 'With the date, your folder and reminders', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'rest') },
+    { id: 'fixed', name: 'What Claude Code needs', note: 'Its instructions, and tools for your files', family: 'core' as const, list: 'skill' as const, at: (p: Project) => startupSources(p).filter((s) => s.scope === 'fixed') },
   ]
   return all.filter((l) => ps.some((p) => l.at(p).length > 0))
 }
 
+/** Lines nobody can switch. */
+const still = (l: Line) => l.id === 'rest' || l.id === 'fixed'
 const idleTool = (ss: Source[]) => ss.length > 0 && ss.every(unusedTool)
 const STEPS = [150, 500, 1000, 2000, 4000, 8000]
 /** Which of seven steps of light a size gets. */
@@ -60,23 +62,26 @@ export function Grid(props: ScreenProps & { visit: (id: string) => void }) {
   const setLine = (l: Line, on: boolean): Drafts => projects.reduce((d, p) => { const n = outOf(l, p); return n ? flipOne(d, p.id, n, on) : d }, feeds(l).reduce((d, { p, ss }) => flip(d, p, ss, on), drafts))
   const setCell = (p: Project, ss: Source[], on: boolean): Drafts => flip(drafts, p, ss, on)
 
-  const each = projects.reduce((n, p) => n + totals(p, drafts).after, 0) / projects.length
+  /** The title and its sentence speak of the kind that is shown. */
+  const seen = lines.filter((l) => only === 'all' || l.family === only)
+  const each = projects.reduce((n, p) => n + (only === 'all' ? totals(p, drafts).after : seen.reduce((m, l) => m + l.at(p).reduce((x, s) => x + liveTokens(s, p, drafts), 0), 0)), 0) / projects.length
   const cost = (l: Line) => feeds(l).reduce((n, { p, ss }) => n + ss.reduce((m, s) => m + (noSwitch(s) ? 0 : liveTokens(s, p, drafts)), 0), 0)
-  const biggest = [...lines].filter((l) => l.family !== 'core').sort((a, b) => cost(b) - cost(a))[0]
+  const biggest = seen.filter((l) => !still(l)).sort((a, b) => cost(b) - cost(a))[0]
 
   return (
     <main className="board-page">
       <header>
         <div>
-          <h1>{projects.length === 1 ? `One project starts at ${k(each)} tokens` : `${projects.length} projects start at about ${k(each)} tokens each`}</h1>
-          {biggest && cost(biggest) > 0 && <p className="lead">Press a light to switch it in that project. Most of what you can switch off is {biggest.name.replace('Your', 'your')}: {k(cost(biggest))} over {plural(feeds(biggest).length, 'project')}.</p>}
+          <h1>{only !== 'all' ? `${FAMILY_LABEL[only]}: about ${k(each)} tokens ${projects.length === 1 ? 'in one project' : `in each of ${projects.length} projects`}` : projects.length === 1 ? `One project starts at ${k(each)} tokens` : `${projects.length} projects start at about ${k(each)} tokens each`}</h1>
+          {(!biggest || cost(biggest) === 0) && only !== 'all' && <p className="lead">Nothing in it can be switched off one by one.</p>}
+          {biggest && cost(biggest) > 0 && <p className="lead">Press a light to switch it in that project. The most you can switch off{only === 'all' ? '' : ' here'} is {biggest.name.replace('Your', 'your')}: {k(cost(biggest))} over {plural(feeds(biggest).length, 'project')}.</p>}
         </div>
         <div className="board-tools">
-          <Segmented label="Kind" value={only} options={[{ value: 'all', label: 'All kinds' }, { value: 'tools', label: 'Connectors' }, { value: 'skills', label: 'Skills' }, { value: 'rules', label: 'Instructions' }, { value: 'hooks', label: 'Hooks' }]} onChange={setOnly} />
+          <Segmented label="Kind" value={only} options={[{ value: 'all', label: 'All kinds' }, { value: 'tools', label: 'Connectors' }, { value: 'skills', label: 'Skills' }, { value: 'rules', label: 'Instructions' }, { value: 'hooks', label: 'Hooks' }, { value: 'core', label: 'Claude Code' }]} onChange={setOnly} />
           <Segmented label="Order of projects" value={order} options={[{ value: 'new', label: 'Newest first' }, { value: 'large', label: 'Largest first' }]} onChange={setOrder} />
           <p className="board-key">
             <span className="ramp"><small>Few tokens</small>{[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i} className={`h${i}`} />)}<small>Many</small></span>
-            <span><i className="lamp dark" />Off</span><span><i className="lamp h2 idle" />No use in {ENOUGH} sessions or more</span><span><Icon name="lock" size={14} />No switch</span><span>Empty: not loaded there</span>
+            <span><i className="lamp dark" />Off</span><span><i className="lamp h2 idle" />No use in {ENOUGH} sessions or more</span><span><Icon name="lock" size={14} />Cannot be switched</span><span>Empty: not loaded there</span>
           </p>
         </div>
       </header>
@@ -100,21 +105,21 @@ export function Grid(props: ScreenProps & { visit: (id: string) => void }) {
                 {columns.map((p) => { const n = of.reduce((m, l) => m + l.at(p).reduce((x, s) => x + liveTokens(s, p, lever.ghost ?? drafts), 0), 0); return <span key={p.id} className="street-sum">{n > 0 && k(n)}</span> })}
                 {of.map((l) => {
                   const all = feeds(l)
-                  const fixed = l.family === 'core' || all.every(({ ss }) => ss.every(noSwitch))
+                  const fixed = still(l) || all.every(({ ss }) => ss.every(noSwitch))
                   const out = projects.flatMap((p) => { const n = outOf(l, p); return n ? [{ p, n }] : [] })
                   const many = all.length + out.length
                   const lit = all.filter(({ p, ss }) => ss.some((s) => isOn(s, p, drafts))).length + out.filter(({ p, n }) => loads(stateOf(n, p.id, drafts))).length
                   // The chosen project first, else the newest one that has it.
                   const from = all.find((x) => x.p.id === project.id) ?? all[0]!
                   const one = !l.id.startsWith('own:') && from.ss.length === 1 && (from.ss[0]!.items.length === 1 || from.ss[0]!.id.startsWith('plugin:')) ? from.ss[0]!.items[0] : undefined
-                  const show = () => { if (!one) return deeper(l.list); if (from.p.id !== project.id) props.select(from.p.id); open(targetOf(one)) }
+                  const show = () => { if (from.p.id !== project.id) props.select(from.p.id); if (one) open(targetOf(one)); else deeper(l.list, l.part) }
                   const marked = !!one && target !== null && target.name === targetOf(one).name && target.kind === targetOf(one).kind
                   return (
                     <Fragment key={l.id}>
                       <div className={`source${marked ? ' picked' : ''}`}>
-                        {l.family === 'core' ? <span className="source-name"><b>{l.name}</b><small>{l.note}</small></span>
+                        {still(l) ? <span className="source-name"><b>{l.name}</b><small>{l.note}</small></span>
                           : <button type="button" className="source-name" aria-label={one ? `Open ${l.name}` : `See the list of ${l.name}`} onClick={show}><b><Name>{l.name}</Name></b><small>{plural(many, 'project')}, {many === 1 ? (lit ? 'on' : 'off') : lit === many ? 'all on' : lit === 0 ? 'all off' : `on in ${lit}`}</small></button>}
-                        {fixed ? <Locked label={l.family === 'core' ? 'Fixed' : 'No switch'} /> : <Switch bare on={lit > 0} mixed={lit > 0 && lit < many} label={`${l.name} in all ${many} projects`} onChange={(v) => (many > 1 && !v ? setAsking(l.id) : lever.apply(setLine(l, v)))} onPreview={(s) => lever.preview(s ? setLine(l, lit === 0) : null)} />}
+                        {fixed ? <Locked label={still(l) ? 'Has to stay' : 'No switch'} /> : <Switch bare on={lit > 0} mixed={lit > 0 && lit < many} label={`${l.name} in all ${many} projects`} onChange={(v) => (many > 1 && !v ? setAsking(l.id) : lever.apply(setLine(l, v)))} onPreview={(s) => lever.preview(s ? setLine(l, lit === 0) : null)} />}
                       </div>
                       {asking === l.id ? (
                         <div className="ask" role="alertdialog" aria-label={`Switch ${l.name} off everywhere?`}>

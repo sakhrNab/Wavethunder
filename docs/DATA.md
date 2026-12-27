@@ -179,11 +179,17 @@ with and without the setting.
 | Skills, also built-in ones | `skillOverrides`: on, name only, typed only, off | yes | yes |
 | Plugins | `enabledPlugins` | yes | yes |
 | Subagents, also built-in ones | `permissions.deny`: `Agent(name)` | yes | no: a project could not undo it |
+| Claude Code's own tools | `permissions.deny`: the bare name, such as `Workflow` | yes | no: a project could not undo it |
 | Instruction files | `claudeMdExcludes` | yes | no: a project could not undo it |
 | Memory | `autoMemoryEnabled` | yes, all of it | yes |
 | Hooks | `disableAllHooks` | yes, all at once | yes |
 | Servers in `.mcp.json` | `disabledMcpjsonServers` | yes | no |
 | Connectors and other servers | the project's `disabledMcpServers` in `~/.claude.json` | yes | no |
+| Servers that an app brings along | `permissions.deny`: `mcp__name`, which takes the tools away but not the server's instructions | yes | no |
+
+**Built-in tools that keep their place:** Bash, Read, Edit and Write (no work on files without them), ToolSearch (it keeps the other tools
+small) and Skill (without it another tool grew to four times its size). All others can go. That a blocked tool really is missing from the
+next start is checked by `scripts/tools_with_claude.py`. Not tried: blocking a server that the Claude app itself brings along.
 
 Project settings go to `.claude/settings.local.json`, the personal file that stays out of git. Claude Code keeps one such
 file, and one entry in `~/.claude.json`, per repository. So worktrees and subfolders of one repository share a setup; the

@@ -15,7 +15,7 @@ use std::{
 };
 
 /// Raise this when something else is read out of a log: what was kept before is then read anew.
-const LOOK: u32 = 1;
+const LOOK: u32 = 2;
 
 /// Changed at, bytes, path.
 pub(crate) type Log = (u64, u64, PathBuf);

@@ -20,7 +20,7 @@ const GROUND = SKY - 20
 /** The trunk is as thick as the river at its widest, not as on the Overview. */
 const SLIM = 0.4
 const ORDER: Family[] = ['hooks', 'rules', 'skills', 'tools', 'core']
-const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
+const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'tool' }
 const dateOf = (t: number) => new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'long' }).replace(' ', '\u00a0')
 const weekday = (t: number) => new Date(t * 1000).toLocaleDateString('en', { weekday: 'long' })
 export const longDay = (t: number) => new Date(t * 1000).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/ (\d+)$/, '\u00a0$1')

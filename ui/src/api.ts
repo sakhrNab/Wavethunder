@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GuardData, Spent, Watched } from './rules'
 import type { Limits } from './limit'
-import type { Change, Ref, Report, Setup, State, TimelineData } from './model'
+import { type Change, type Ref, type Report, type Setup, type State, type TimelineData, learnNames } from './model'
 import type { Own } from './alone'
 import type { Past } from './past'
 import type { AdviceState, Tool } from './tips'
@@ -69,7 +69,7 @@ function useLoad<T>(path: string, version: number | string, shape: (x: T) => T =
 
 export function useReport(): [Load<Report>, () => void] {
   const [turn, setTurn] = useState(0)
-  return [useLoad<Report>('/api/report', turn), useCallback(() => setTurn((t) => t + 1), [])]
+  return [useLoad<Report>('/api/report', turn, learnNames), useCallback(() => setTurn((t) => t + 1), [])]
 }
 /** `version` changes when files may have changed, so the setup is read again. */
 export const useSetup = (id: string, version: number) => useLoad<Setup>(`/api/setup?${id}`, version)

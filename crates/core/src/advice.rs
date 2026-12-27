@@ -144,6 +144,7 @@ const fn kind_word(k: Kind) -> &'static str {
         Kind::Memory => "memory",
         Kind::Hook => "hook",
         Kind::Plugin => "plugin",
+        Kind::Tool => "built-in tool",
         Kind::System => "built in",
     }
 }

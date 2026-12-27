@@ -14,7 +14,7 @@
 @media (max-width: 1279px) { .strike-head.few .lead { font-size: 15px; } }
 .strike-head h1 { font-size: 26px; line-height: 1.1; font-weight: 700; font-stretch: 106%; letter-spacing: -.01em; }
 .strike-head h1 b { display: block; margin-left: -4px; font-size: 92px; line-height: .92; font-weight: 820; font-stretch: 118%; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
-.strike-head .lead { font-size: 16px; }
+.strike-head .lead { font-size: 16px; text-wrap: pretty; }
 .yours { color: var(--accent); font-weight: 700; }
 .strike-act { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
 .strike-act > span { flex: none; }
@@ -24,6 +24,10 @@
 .landing { min-width: 0; }
 .landing h2 { margin-top: 10px; font-size: 16px; }
 .landing-size { display: block; font-size: 30px; line-height: 1.15; font-weight: 760; font-stretch: 108%; font-variant-numeric: tabular-nums; }
+/* How much of Claude Code itself can go, and how much stays. */
+.landing-split { display: block; height: 5px; margin-top: 10px; border-radius: 3px; background: var(--line-strong); overflow: hidden; }
+.landing-split i { display: block; height: 100%; background: var(--text); transition: width .25s; }
+.landing-split + .land-group { border-top: 0; margin-top: 2px; }
 .land-group { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
 .land-group > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
 .land-group h3 { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 14px; font-weight: 700; }

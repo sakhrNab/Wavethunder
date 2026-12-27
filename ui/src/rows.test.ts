@@ -16,7 +16,7 @@ test('what goes off weighs what this project loaded, not what another one did', 
 
 test('what comes on weighs what it did where it loaded', () => {
   expect(of('here', 'skill:other', 'off', 'on')).toEqual({ now: 60 })
-  expect(of('here', 'skill:big', 'on', 'name')).toEqual({ was: 500, now: 2 })
+  expect(of('here', 'skill:big', 'on', 'name')).toEqual({ was: 500, now: 3 })
 })
 
 test('a choice that changes nothing at the start carries no number', () => {

@@ -29,7 +29,7 @@ export function scaleFor(max: number): number[] {
 }
 
 export const dayOf = (t: number) => new Date(t * 1000).setHours(0, 0, 0, 0) / 1000
-export const familyOfKind = (kind: string): Family => (kind === 'connector' || kind === 'mcp' ? 'tools' : kind === 'skill' || kind === 'agent' ? 'skills' : kind === 'hook' ? 'hooks' : 'rules')
+export const familyOfKind = (kind: string): Family => (kind === 'connector' || kind === 'mcp' ? 'tools' : kind === 'skill' || kind === 'agent' ? 'skills' : kind === 'hook' ? 'hooks' : kind === 'tool' ? 'core' : 'rules')
 
 /** Sessions of one day count together, and a thing missing on a single day between two others is no
  *  change: some sessions, such as scripted ones, load less on purpose. */

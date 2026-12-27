@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -15,6 +15,8 @@ pub enum Kind {
     Memory,
     Hook,
     Plugin,
+    /// One of Claude Code's own tools whose whole description is sent from the start.
+    Tool,
     System,
 }
 
@@ -47,6 +49,11 @@ pub struct Item {
     pub tokens: usize,
     #[serde(skip)]
     name_chars: usize,
+    #[serde(skip)]
+    tool_chars: usize,
+    /// What a connector that is only known by an id can do.
+    #[serde(skip)]
+    can: BTreeSet<String>,
     /// The exact name Claude Code uses, as far as the session shows it.
     #[serde(skip)]
     pub key: String,
@@ -61,6 +68,40 @@ pub struct Item {
     pub used: Option<usize>,
 }
 
+const BUILT_IN_TOOLS: &str = "Built-in tools";
+/// Goes before the name of an own tool where uses are counted, for a skill may have the same name.
+pub const OWN_TOOL: &str = "tool ";
+
+impl Item {
+    /// Keeps the name of a tool where it may have to stand in for the name of its server.
+    fn knows(&mut self, tool: &str) {
+        if is_id(&self.key) && let Some((_, t)) = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
+            self.can.insert(t.into());
+        }
+    }
+
+    /// Characters that are neither names nor definitions of tools.
+    fn text(&self) -> usize {
+        self.chars.saturating_sub(self.name_chars + self.tool_chars)
+    }
+
+    /// A rule that blocks the tools of a server leaves its instructions, tried with Claude Code 2.1.358. They become a
+    /// thing of their own, so that nobody is promised more than comes true.
+    pub fn split_instructions(&mut self) -> Option<Item> {
+        let chars = self.text();
+        if chars == 0 || matches!(self.kind, Kind::Tool) {
+            return None;
+        }
+        let tokens = crate::estimate_tokens(chars, 0, 0);
+        self.chars -= chars;
+        self.tokens -= tokens;
+        Some(Item {
+            id: format!("{}:instructions", self.id), name: format!("{}, instructions", self.name), chars, tokens, name_chars: 0, tool_chars: 0, count: 0, used: None, switch: None,
+            why: Some("They stay when its tools are blocked. Remove the server where it was added."), ..self.clone()
+        })
+    }
+}
+
 /// `claude.ai Mail MCP` and `claude_ai_Mail_MCP` are the same server in two spellings.
 pub fn server_key(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
@@ -73,8 +114,35 @@ fn pretty_server(key: &str) -> String {
     s.replace('_', " ").trim().to_string()
 }
 
+/// The Claude app gives some connectors to a session under an id, such as `0a1b2c3d-1111-5222-8333-444455556666`.
+pub fn is_id(name: &str) -> bool {
+    let parts: Vec<&str> = name.split(['-', '_']).collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Says what a connector can do, for want of a name.
+fn by_tools(can: &BTreeSet<String>) -> String {
+    let words: Vec<String> = can.iter().take(2).map(|t| t.replace('_', " ")).collect();
+    match can.len() {
+        0 => "Connector without tools".into(),
+        1 | 2 => format!("Connector for {}", words.join(" and ")),
+        n => format!("Connector for {} and {} more", words.join(", "), n - 2),
+    }
+}
+
 pub fn server_of(tool: &str) -> Option<&str> {
     tool.strip_prefix("mcp__")?.split("__").next()
+}
+
+/// Why one of Claude Code's own tools is better left on. All others can be blocked by a rule with their name.
+/// Tried with Claude Code 2.1.358: without `Skill`, the description of another tool grows to four times its size.
+pub fn needed(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "Bash" | "PowerShell" | "Read" | "Edit" | "Write" => "Claude cannot work on your files without it.",
+        "ToolSearch" => "It keeps the other tools small: they load only when Claude needs them.",
+        "Skill" => "It carries your skills. Switch off single skills instead.",
+        _ => return None,
+    })
 }
 
 fn strings<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
@@ -115,10 +183,10 @@ pub struct Builder {
 }
 
 impl Builder {
-    fn add(&mut self, kind: Kind, key: &str, name: String, scope: Scope, when: When, chars: usize, count: usize) {
+    fn add(&mut self, kind: Kind, key: &str, name: String, scope: Scope, when: When, chars: usize, count: usize) -> &mut Item {
         let id = format!("{kind:?}:{when:?}:{key}").to_lowercase();
         let e = self.map.entry(id.clone()).or_insert(Item {
-            id, kind, name, scope, when, chars: 0, tokens: 0, name_chars: 0, count: 0, used: None,
+            id, kind, name, scope, when, chars: 0, tokens: 0, name_chars: 0, tool_chars: 0, can: BTreeSet::new(), count: 0, used: None,
             key: key.to_string(), builtin: false, switch: None, why: None,
         });
         e.chars += chars;
@@ -127,17 +195,39 @@ impl Builder {
         if matches!(kind, Kind::Connector | Kind::Mcp) && count > 0 || key == "tools" {
             e.name_chars += chars;
         }
+        e
     }
 
-    fn server(&mut self, raw: &str, connected_here: &[String], chars: usize, tools: usize) {
+    fn server(&mut self, raw: &str, connected_here: &[String], chars: usize, tools: usize) -> &mut Item {
         let key = &server_key(raw);
         let connector = key.starts_with("claude_ai_");
         let scope = if connected_here.iter().any(|s| server_key(s) == *key) { Scope::Project } else { Scope::Global };
         let kind = if connector { Kind::Connector } else { Kind::Mcp };
-        self.add(kind, key, pretty_server(key), scope, When::Startup, chars, tools);
+        let i = self.add(kind, key, pretty_server(key), scope, When::Startup, chars, tools);
         // Server instructions carry the real name; tool names only a simplified one.
-        if raw != key && let Some(i) = self.map.get_mut(&format!("{kind:?}:startup:{key}").to_lowercase()) {
+        if raw != key {
             i.key = raw.to_string();
+        }
+        i
+    }
+
+    /// The tools sent whole with every request, as the log notes the request. Most are Claude Code's own. A server can
+    /// ask for its tools to be sent this way too, and then they weigh far more than their names.
+    pub fn tools(&mut self, tools: &[Value], project_servers: &[String]) {
+        for t in tools {
+            let (name, chars) = (t["name"].as_str().unwrap_or_default(), t.to_string().chars().count());
+            let i = if let Some(s) = server_of(name) {
+                self.server(s, project_servers, 0, 0)
+            } else if t["input_schema"].is_null() || t["defer_loading"] == true {
+                self.add(Kind::System, "tools", BUILT_IN_TOOLS.into(), Scope::Fixed, When::Startup, 0, 0)
+            } else {
+                self.add(Kind::Tool, name, name.into(), if needed(name).is_some() { Scope::Fixed } else { Scope::Global }, When::Startup, 0, 0)
+            };
+            i.knows(name);
+            i.builtin |= i.kind == Kind::Tool;
+            i.chars += chars;
+            i.tool_chars += chars;
+            i.count += 1;
         }
     }
 
@@ -156,8 +246,11 @@ impl Builder {
                 for (i, n) in names.iter().enumerate() {
                     let chars = lines.get(i).unwrap_or(n).chars().count() + 1;
                     match server_of(n) {
-                        Some(s) => self.server(s, project_servers, chars, 1),
-                        None => self.add(Kind::System, "tools", "Built-in tools".into(), Scope::Fixed, When::Startup, chars, 1),
+                        Some(s) => self.server(s, project_servers, chars, 1).knows(n),
+                        // Only its name: the description follows when Claude needs it.
+                        None => {
+                            self.add(Kind::System, "tools", BUILT_IN_TOOLS.into(), Scope::Fixed, When::Startup, chars, 1);
+                        }
                     }
                 }
             }
@@ -235,10 +328,14 @@ impl Builder {
             if i.when != When::Startup && i.count > 0 {
                 i.chars /= i.count;
             }
-            i.tokens = crate::estimate_tokens(i.chars - i.name_chars.min(i.chars), i.name_chars);
+            i.tokens = crate::estimate_tokens(i.text(), i.name_chars, i.tool_chars);
+            if is_id(&i.key) {
+                i.name = by_tools(&i.can);
+            }
             let key = i.id.splitn(3, ':').nth(2).unwrap_or_default();
             i.used = match i.kind {
                 Kind::Connector | Kind::Mcp | Kind::Skill | Kind::Agent => Some(used.get(key).copied().unwrap_or(0)),
+                Kind::Tool => Some(used.get(&format!("{OWN_TOOL}{key}")).copied().unwrap_or(0)),
                 _ => None,
             };
         }

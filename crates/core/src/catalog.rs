@@ -4,9 +4,10 @@
 
 use crate::{
     controls::{Control, Layers, Ref, State, main_folder, read_json, settings_root},
-    scan::{Project, read_start, secs},
-    startup::{Item, Kind, Scope, When, hook_when, server_key},
-    store::{Session, Store, Thing},
+    scan::{Project, app_names, read_start, secs},
+    estimate_tokens,
+    startup::{Item, Kind, Scope, When, hook_when, needed, server_key},
+    store::{Session, Store, Thing, Weighed},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -72,6 +73,7 @@ pub struct Setup {
 
 pub const NO_NAME: &str = "The Claude app adds this one. Switch it off in the app.";
 pub const PLUGIN_PART: &str = "Comes with a plugin. Switch the plugin off instead.";
+pub const NOT_FROM_HERE: &str = "No file or plugin on this computer brings it, so there is no switch for it here.";
 pub const HOOKS_TOGETHER: &str = "Claude Code can only switch all hooks at once.";
 pub const MEMORY_TOGETHER: &str = "Claude Code can only switch a project's whole memory.";
 pub const BUILT_IN: &str = "Part of Claude Code. It cannot be switched off.";
@@ -81,16 +83,17 @@ pub fn control_of(i: &Item, home: &Path, config: &Value, mcp_json: &[String], ow
     match i.kind {
         Kind::Skill | Kind::Agent if i.key.contains(':') => {
             let name = i.key.split(':').next().unwrap_or_default();
-            plugins.iter().find(|p| p.split('@').next() == Some(name)).map(|p| Ref::new(Control::Plugin, p)).ok_or(PLUGIN_PART)
+            plugins.iter().find(|p| p.split('@').next() == Some(name)).map(|p| Ref::new(Control::Plugin, p)).ok_or(NOT_FROM_HERE)
         }
         Kind::Skill => Ok(Ref::new(Control::Skill, &i.key)),
         Kind::Agent => Ok(Ref::new(Control::Agent, &i.key)),
+        Kind::Tool => needed(&i.key).map_or_else(|| Ok(Ref::new(Control::Tool, &i.key)), Err),
         Kind::Instructions => Ok(Ref::new(Control::Instructions, long(&i.key, home))),
         Kind::Memory => Ok(Ref::new(Control::Memory, "auto")),
         Kind::Hook => Ok(Ref::new(Control::Hooks, "all")),
         Kind::Connector => {
             let k = server_key(&i.key);
-            connectors(config).into_iter().find(|n| server_key(n).eq_ignore_ascii_case(&k)).map(|n| Ref::new(Control::Server, n)).ok_or(NO_NAME)
+            Ok(connectors(config).into_iter().find(|n| server_key(n).eq_ignore_ascii_case(&k)).map_or_else(|| of_server(&k), |n| Ref::new(Control::Server, n)))
         }
         Kind::Mcp => {
             let k = server_key(&i.key);
@@ -104,11 +107,16 @@ pub fn control_of(i: &Item, home: &Path, config: &Value, mcp_json: &[String], ow
             } else if i.key.starts_with("plugin_") {
                 Err(PLUGIN_PART)
             } else {
-                Err(NO_NAME)
+                Ok(of_server(&k))
             }
         }
         Kind::System | Kind::Plugin => Err(BUILT_IN),
     }
+}
+
+/// The Claude app and others bring servers that no list of Claude Code names. A rule blocks their tools all the same.
+fn of_server(key: &str) -> Ref {
+    Ref::new(Control::Tool, format!("mcp__{key}"))
 }
 
 fn keys(v: &Value) -> Vec<String> {
@@ -196,7 +204,7 @@ pub(crate) fn description(p: &Path) -> String {
 }
 
 fn size(p: &Path) -> usize {
-    fs::read_to_string(p).map_or(0, |t| t.chars().count().div_ceil(4))
+    fs::read_to_string(p).map_or(0, |t| estimate_tokens(t.chars().count(), 0, 0))
 }
 
 /// The script a hook command runs, when it is a file.
@@ -255,7 +263,7 @@ impl List<'_> {
             return false;
         }
         let seen = self.seen.get(&what);
-        let used = matches!(kind, Kind::Skill | Kind::Agent | Kind::Connector | Kind::Mcp).then(|| seen.map_or(0, |s| s.1));
+        let used = matches!(kind, Kind::Skill | Kind::Agent | Kind::Connector | Kind::Mcp | Kind::Tool).then(|| seen.map_or(0, |s| s.1));
         let switch = switch(self.l, what);
         let why = switch.choices.is_empty().then_some(if self.l.global { "Decided per project. Open a project to switch it." } else { "Blocked for every project in your global settings." });
         self.out.push(Entry {
@@ -282,7 +290,7 @@ impl List<'_> {
             let file = d.join("SKILL.md");
             if file.is_file() {
                 let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let guess = (header(&file).1 + name.len() + 4).div_ceil(4);
+                let guess = estimate_tokens(header(&file).1 + name.len() + 4, 0, 0);
                 if self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, String::new(), guess) {
                     self.at(&file, home, true);
                 }
@@ -290,7 +298,7 @@ impl List<'_> {
         }
         for f in markdown(&base.join("commands"), 0) {
             let name = stem(&f);
-            let guess = (header(&f).1 + name.len() + 4).div_ceil(4);
+            let guess = estimate_tokens(header(&f).1 + name.len() + 4, 0, 0);
             if self.add(Kind::Skill, scope, Ref::new(Control::Skill, &name), name, "Command".into(), guess) {
                 self.at(&f, home, true);
             }
@@ -298,7 +306,7 @@ impl List<'_> {
         for f in markdown(&base.join("agents"), 3) {
             let (name, chars) = header(&f);
             let name = name.unwrap_or_else(|| stem(&f));
-            let guess = (chars + name.len() + 4).div_ceil(4);
+            let guess = estimate_tokens(chars + name.len() + 4, 0, 0);
             if self.add(Kind::Agent, scope, Ref::new(Control::Agent, &name), name, String::new(), guess) {
                 self.at(&f, home, true);
             }
@@ -474,8 +482,8 @@ pub fn setup(home: &Path, project: Option<&Project>, all: &[Project], store: &mu
         extra.entry(&i.id).or_insert(i);
     }
     for i in extra.into_values() {
-        // One project's own things are not part of the global setup.
-        if l.global && i.scope == Scope::Project || matches!(i.kind, Kind::Skill | Kind::Agent) && i.key.contains(':') {
+        // One project's own things are not part of the global setup. What a plugin brings is listed with that plugin.
+        if l.global && i.scope == Scope::Project || matches!(i.kind, Kind::Skill | Kind::Agent) && i.key.contains(':') && i.switch.is_some() {
             continue;
         }
         let note = if i.builtin { "Built into Claude Code" } else { "Seen in your sessions" };
@@ -555,17 +563,43 @@ pub fn timeline(home: &Path, projects: &[Project], store: &mut Store) -> Result<
     for p in projects.iter().filter(|p| p.exists && !p.temporary) {
         lists.push((p.id.clone(), listed(home, p, store)?));
     }
-    let things = store.things()?;
+    let things = named_things(home, store)?;
     let place: BTreeMap<i64, usize> = things.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
     let mut lanes = Vec::new();
     for (id, list) in lists {
         let mut out = Vec::new();
-        for s in &list {
-            out.push((s.begun(), s.start_tokens.unwrap_or(0), store.session_things(&s.id)?.iter().filter_map(|t| place.get(&t.0).copied()).collect()));
+        for (s, on) in list.iter().zip(things_of(&list, store)?) {
+            out.push((s.begun(), s.start_tokens.unwrap_or(0), on.iter().filter_map(|t| place.get(&t.0).copied()).collect()));
         }
         lanes.push(Lane { id, sessions: out });
     }
     Ok(Timeline { things: things.into_iter().map(|(_, t)| Seen { item: t.item, kind: t.kind, name: t.name }).collect(), projects: lanes })
+}
+
+/// All that was ever loaded, with the names known today: an id may have got one since.
+pub(crate) fn named_things(home: &Path, store: &Store) -> Result<Vec<(i64, Thing)>, String> {
+    let names = app_names(home);
+    let mut all = store.things()?;
+    for (_, t) in &mut all {
+        if let Some(n) = t.item.rsplit(':').next().and_then(|id| names.get(id)) {
+            t.name.clone_from(n);
+        }
+    }
+    Ok(all)
+}
+
+/// What each of these sessions loaded. Older versions of Claude Code did not note its own tools, and a continued session
+/// leaves them out. That is no change, so such a session gets those of the nearest one that has them, a later one first.
+pub(crate) fn things_of(list: &[Session], store: &Store) -> Result<Vec<Weighed>, String> {
+    let tools: BTreeSet<i64> = store.things()?.into_iter().filter(|(_, t)| t.kind == "tool").map(|(id, _)| id).collect();
+    let mut all = list.iter().map(|s| store.session_things(&s.id)).collect::<Result<Vec<_>, _>>()?;
+    let noted: Vec<(usize, Weighed)> = all.iter().enumerate().map(|(i, on)| (i, on.iter().filter(|t| tools.contains(&t.0)).copied().collect::<Weighed>())).filter(|n| !n.1.is_empty()).collect();
+    for (i, on) in all.iter_mut().enumerate().filter(|(i, _)| noted.iter().all(|n| n.0 != *i)) {
+        if let Some((_, more)) = noted.iter().find(|n| n.0 > i).or(noted.last()) {
+            on.extend(more);
+        }
+    }
+    Ok(all)
 }
 
 /// Every session of a project that lists what it loaded, the oldest first. Claude Code deletes old logs, so what is
@@ -581,7 +615,7 @@ pub(crate) fn listed(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<
 fn loaded(start: &crate::scan::Start, home: &Path, p: &Project, servers: &[String]) -> Vec<(Thing, i64)> {
     let kind = |k: Kind| serde_json::to_value(k).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let items = start.build(home, &p.cwd, servers).finish(&BTreeMap::new());
-    items.into_iter().filter(|i| i.scope != Scope::Fixed && i.when == When::Startup).map(|i| (Thing { kind: kind(i.kind), item: i.id, name: i.name }, i.tokens as i64)).collect()
+    items.into_iter().filter(|i| (i.scope != Scope::Fixed || i.kind == Kind::Tool) && i.when == When::Startup).map(|i| (Thing { kind: kind(i.kind), item: i.id, name: i.name }, i.tokens as i64)).collect()
 }
 
 /// The newest sessions with their start size. Each log is read once and then remembered.
@@ -644,6 +678,19 @@ mod tests {
     fn a_connector_written_with_other_capitals_is_one_with_its_newest_name() {
         let config = json!({"claudeAiMcpEverConnected": ["claude.ai Mailbox MCP", "claude.ai Notes", "claude.ai MailBox MCP", "other"]});
         assert_eq!(connectors(&config), ["claude.ai Notes", "claude.ai MailBox MCP"]);
+    }
+
+    #[test]
+    fn a_session_that_does_not_note_its_tools_neither_loses_nor_gains_them() {
+        let mut store = Store::in_memory().unwrap();
+        let thing = |kind: &str, name: &str| (Thing { kind: kind.into(), item: name.into(), name: name.into() }, 10);
+        let run = |id: &str, on| (Session { id: id.into(), start_tokens: Some(1), started_at: None, claude_version: None, file_bytes: 1, file_modified: 1, listed: 1, weighed: true }, on);
+        let list = [run("old", vec![thing("skill", "a")]), run("noted", vec![thing("tool", "Bash"), thing("tool", "Workflow")]), run("copy", vec![thing("skill", "a")]), run("less", vec![thing("tool", "Bash")]), run("last", vec![])];
+        store.save_sessions("/p", &list).unwrap();
+        let names: BTreeMap<i64, String> = store.things().unwrap().into_iter().map(|(id, t)| (id, t.name)).collect();
+        let sessions: Vec<Session> = list.into_iter().map(|s| s.0).collect();
+        let told: Vec<String> = things_of(&sessions, &store).unwrap().iter().map(|on| { let mut n: Vec<&str> = on.iter().map(|t| names[&t.0].as_str()).collect(); n.sort_unstable(); n.join(" ") }).collect();
+        assert_eq!(told, ["Bash Workflow a", "Bash Workflow", "Bash a", "Bash", "Bash"]);
     }
 
     #[test]

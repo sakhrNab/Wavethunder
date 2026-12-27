@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { GLOBAL, type Item, type Project, type Switch, draftsOf, flip, flipOne, fromBox, hookLevels, idle, inProject, isOn, k, labels, layersOf, lineEnd, lines, live, noSwitch, pick, refName, reset, sourcesOf, stateOf, toBox, totals } from './model'
+import { GLOBAL, type Item, type Project, type Report, type Switch, draftsOf, flip, flipOne, fromBox, hookLevels, idle, inProject, isOn, k, labels, layersOf, learnNames, locked, lineEnd, lines, live, noSwitch, partName, partOf, pick, refName, reset, sourcesOf, stateOf, toBox, totals } from './model'
 
 const sw = (o: Partial<Switch> = {}): Switch => ({ control: 'skill', key: 'x', own: 'inherit', inherited: 'on', shared: false, choices: ['inherit', 'on', 'name', 'manual', 'off'], ...o })
 const item = (o: Partial<Item>): Item => {
@@ -44,7 +44,7 @@ test('switching on something that is off globally sets it here only', () => {
 
 test('a name alone costs less than the whole entry, and typed-only costs nothing', () => {
   const s = (own: Switch['own']) => { const p = project([item({ kind: 'skill', name: 'abcde', switch: sw({ own }) })]); return totals(p, {}).byScope.global }
-  expect([s('on'), s('name'), s('manual'), s('off')]).toEqual([100, 2, 0, 0])
+  expect([s('on'), s('name'), s('manual'), s('off')]).toEqual([100, 4, 0, 0])
 })
 
 test('what has no switch cannot be switched, and is never suggested', () => {
@@ -70,9 +70,12 @@ test('skills are one source, and unknown use is never reported as zero', () => {
   expect(idle(p)).toEqual([])
 })
 
-test('a connector known only by its id gets a readable name', () => {
-  const p = project([item({ id: 'u', name: '1a59c906-04da-4f00-9a11-000000000000' })])
-  expect(sourcesOf(p).some((s) => s.name === 'Unnamed connector (1a59c906)')).toBe(true)
+test('a connector known only by its id gets the name the Claude app has for it, wherever it is spelled', () => {
+  const id = '0a1b2c3d-1111-5222-8333-444455556666'
+  learnNames({ names: { [id]: 'Notes (Claude app)' } } as unknown as Report)
+  const p = project([item({ id: 'u', name: id })])
+  expect(sourcesOf(p).some((s) => s.name === 'Notes (Claude app)')).toBe(true)
+  expect(refName({ control: 'tool', key: `mcp__${id}` })).toBe('Notes (Claude app)')
 })
 
 test('layers run from fixed to global to this project and lose no tokens', () => {
@@ -87,9 +90,37 @@ test('saved choices come back as they were', () => {
 })
 
 test('hook text piles up and drops when the session is compacted', () => {
-  const at = (n: number) => ({ at: n, when: 'message' as const, chars: 400 })
+  const at = (n: number) => ({ at: n, when: 'message' as const, chars: 265 })
   const l = hookLevels(project([], { timeline: [at(0), at(1), at(3)], compactions: [3] }))
   expect(l.slice(0, 5)).toEqual([100, 200, 200, 100, 100])
+})
+
+test('every group on the overview is one part of a list, and opens as exactly that part', () => {
+  const skill = (id: string, o: Partial<Item> = {}) => item({ id, kind: 'skill', name: id, switch: sw({ key: id }), ...o })
+  const p = project([
+    skill('mine'), skill('second'), skill('loop', { builtin: true }), skill('here', { scope: 'project' }), skill('app:pdf', { switch: null, why: 'app' }),
+    skill('helper', { kind: 'agent' }), skill('Explore', { kind: 'agent', builtin: true }),
+  ])
+  const groups = sourcesOf(p).filter((s) => s.family === 'skills')
+  expect(groups.map((s) => [s.name, s.items.map((i) => i.id)])).toEqual(expect.arrayContaining([
+    ['Your global skills', ['mine', 'second']], ['Built-in skills', ['loop']], ["This project's skills", ['here']], ['Skills from an app', ['app:pdf']],
+    ['Your global subagents', ['helper']], ['Built-in subagents', ['Explore']],
+  ]))
+  for (const s of groups) {
+    const part = partOf(s.items[0]!)
+    expect(p.items.filter((i) => i.kind === s.items[0]!.kind && partOf(i) === part)).toEqual(s.items)
+    expect(s.name).toBe(partName(s.items[0]!.kind === 'skill' ? 'skills' : 'subagents', part))
+  }
+})
+
+test('each built-in tool stands alone, and only the needed ones are locked', () => {
+  const p = project([
+    item({ id: 'a', kind: 'tool', name: 'Workflow', builtin: true, switch: sw({ control: 'tool', key: 'Workflow', choices: ['inherit', 'off'] }) }),
+    item({ id: 'b', kind: 'tool', name: 'Bash', builtin: true, scope: 'fixed', switch: null, why: 'needed' }),
+  ])
+  const own = sourcesOf(p).filter((s) => s.family === 'core' && s.items.length > 0)
+  expect(own.map((s) => [s.name, locked(s), noSwitch(s)])).toEqual([['Workflow', false, false], ['Bash', true, true]])
+  expect(totals(p, flip({}, p, own.filter((s) => !locked(s)), false)).saved).toBe(100)
 })
 
 test('sizes read well at every scale', () => {

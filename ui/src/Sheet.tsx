@@ -5,12 +5,12 @@ import type { ScreenProps } from './App'
 import { SeenHere, VersionDiff, draftRows, useGround, waitsFor } from './Changes'
 import { readText } from './api'
 import { ago, iconOf, switchesOf } from './kinds'
-import { type Drafts, ENOUGH, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, sayState, stateOf, titleOf, toBox } from './model'
+import { type Drafts, ENOUGH, type Entry, GLOBAL, type Project, type Ref, type State, type Switch as Sw, type Target, type Version, counts, flipOne, forgetOne, fromBox, inProject, k, lineEnd, loads, ownState, pick, plural, refId, rootOf, sayState, stateOf, titleOf, toBox, tokensOf } from './model'
 import { Button, Icon, Name, Search, Segmented, Switch } from './ui/controls'
 import { Diff, TextDiff, countLines } from './ui/diff'
 import './sheet.css'
 
-const KIND: Record<Entry['kind'], string> = { skill: 'Skill', agent: 'Subagent', plugin: 'Plugin', connector: 'Connector', mcp: 'MCP server', instructions: 'Instructions', memory: 'Memory', hook: 'Hook' }
+const KIND: Record<Entry['kind'], string> = { skill: 'Skill', agent: 'Subagent', plugin: 'Plugin', connector: 'Connector', mcp: 'MCP server', tool: 'Built-in tool', instructions: 'Instructions', memory: 'Memory', hook: 'Hook' }
 type Loads = 'on' | 'name' | 'manual' | 'off'
 const HOW: Record<Loads, [string, string]> = {
   on: ['On', 'Claude sees the name and the description.'],
@@ -26,13 +26,15 @@ addEventListener('beforeunload', (e) => { if (unsaved.size) e.preventDefault() }
 const find = (list: Entry[], t: Target) =>
   list.find((e) => t.ref && e.switch && refId(e.switch) === t.ref)
   ?? list.find((e) => e.kind === t.kind && e.name === t.name && (!t.note || e.note === t.note))
+  // A session knows only one memory, its index. The list names that file.
+  ?? list.find((e) => t.kind === 'memory' && e.kind === 'memory' && t.name === 'Project memory' && e.name === 'MEMORY.md')
   ?? (t.ref ? undefined : list.find((e) => e.kind === t.kind && t.name.endsWith(e.name)))
 
 function Line({ name, note, mine, children }: { name: string; note?: string; mine?: boolean; children: ReactNode }) {
   return <li><span><b>{name}</b>{note && <small className={mine ? 'yours' : ''}>{note}</small>}</span>{children}</li>
 }
 
-function Others({ s, projects, names, drafts, setDrafts, set }: { s: Sw; projects: Project[]; names: Map<string, string>; drafts: Drafts; setDrafts: (d: Drafts) => void; set: Record<string, (Ref & { state: State })[]> }) {
+function Others({ s, follows, projects, names, drafts, setDrafts, set }: { s: Sw; /** There is a global setting a project can go back to. */ follows: boolean; projects: Project[]; names: Map<string, string>; drafts: Drafts; setDrafts: (d: Drafts) => void; set: Record<string, (Ref & { state: State })[]> }) {
   const [query, setQuery] = useState('')
   const [rest, setRest] = useState(false)
   /** What it cost there at the last start. Hooks and memory have no size of their own per project. */
@@ -49,7 +51,7 @@ function Others({ s, projects, names, drafts, setDrafts, set }: { s: Sw; project
         <b>{together ? '' : `Loads in ${plural(loaded.length, 'project')}. `}Switched on in {on} of {projects.length}.</b>
         <Button onClick={() => each((d, id, x) => flipOne(d, id, x, true))}>On in all</Button>
         <Button onClick={() => each((d, id, x) => flipOne(d, id, x, false))}>Off in all</Button>
-        <Button onClick={() => each((d, id, x) => pick(d, id, x, 'inherit'))}>All follow global</Button>
+        <Button onClick={() => each((d, id, x) => pick(d, id, x, 'inherit'))}>{follows ? 'All follow global' : 'Reset all'}</Button>
       </div>
       {projects.length > 8 && <Search value={query} onChange={setQuery} label="Find a project" />}
       <ul className="where">
@@ -57,7 +59,7 @@ function Others({ s, projects, names, drafts, setDrafts, set }: { s: Sw; project
           const own = ownState(x.s, x.p.id, drafts)
           const waits = drafts[x.p.id]?.[refId(s)] !== undefined
           return (
-            <Line key={x.p.id} name={names.get(x.p.id)!} mine={waits} note={waits ? 'Waiting for Apply' : `${x.size > 0 ? `${k(x.size)} tokens, ` : ''}${own === 'inherit' ? 'follows global' : 'set here'}`.replace(/^./, (c) => c.toUpperCase())}>
+            <Line key={x.p.id} name={names.get(x.p.id)!} mine={waits} note={waits ? 'Waiting for Apply' : `${x.size > 0 ? `${k(x.size)} tokens, ` : ''}${own !== 'inherit' ? 'set here' : follows ? 'follows global' : 'not changed'}`.replace(/^./, (c) => c.toUpperCase())}>
               <Switch on={loads(stateOf(x.s, x.p.id, drafts))} label={`In ${names.get(x.p.id)}`} onChange={(v) => setDrafts(flipOne(drafts, x.p.id, x.s, v))} />
             </Line>
           )
@@ -88,7 +90,7 @@ function Text({ setup, e, reach, busy, version, save }: { setup: string; e: Entr
   const text = mine?.text ?? toBox(start)
   const mixed = end === 'mixed'
   const elsewhere = mine !== undefined && disk !== null && disk !== mine.was && disk !== fromBox(mine.text, end)
-  const size = (t: string) => Math.ceil(t.length / 4)
+  const size = (t: string) => Math.ceil(tokensOf(t.length))
   const [now, before] = [size(fromBox(text, end)), size(start)]
   const send = async () => {
     if (!mine) return
@@ -188,6 +190,7 @@ export function Sheet({ one, target, version, busy, over, close, save, way, proj
   const s = together ?? e.switch
   const g = everywhere && s ? switchesOf(everywhere).find((x) => refId(x) === refId(s)) : undefined
   const belongs = e.scope === 'project'
+  const follows = !belongs && !(everywhere && s && !g?.choices.length)
   const shared = e.note.includes('a parent folder')
   const state = s ? stateOf(s, project.id, drafts) : 'on'
   const own = s ? ownState(s, project.id, drafts) : 'inherit'
@@ -224,13 +227,13 @@ export function Sheet({ one, target, version, busy, over, close, save, way, proj
               {g && g.choices.length > 0
                 ? <Switch on={loads(stateOf(g, GLOBAL, drafts))} label="Global" onChange={(v) => setDrafts(flipOne(drafts, GLOBAL, g, v))} />
                 : <span className="soft">{loads(s.inherited) ? 'On' : 'Off'}</span>}
-              <small className={wait(GLOBAL) ? 'yours' : ''}>{wait(GLOBAL) ? 'Waiting for Apply' : g && g.choices.length > 0 ? 'Every project that follows it' : 'No global switch, only one per project'}</small>
+              <small className={wait(GLOBAL) ? 'yours' : ''}>{wait(GLOBAL) ? 'Waiting for Apply' : g && g.choices.length > 0 ? 'Every project that follows it' : 'No single switch for every project. Use “Off in all” below.'}</small>
             </div>
           )}
           <div>
             <b>{one ? 'This session' : here}</b>
             {s.choices.length === 0 && !loads(state) ? <span className="soft"><Icon name="lock" size={14} /> Off</span> : four ? <span className="soft">{HOW[state as Loads][0]}</span> : <Switch on={loads(state)} label={`In ${here}`} onChange={(v) => setDrafts(flipOne(drafts, project.id, s, v))} />}
-            <small className={wait(project.id) ? 'yours' : ''}>{one ? (s.choices.length === 0 && !loads(state) ? 'One session cannot bring back what the project blocks' : own === 'inherit' ? 'Like the project' : 'Only in this session') : wait(project.id) ? 'Waiting for Apply' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : 'Follows global') : 'Set here'}</small>
+            <small className={wait(project.id) ? 'yours' : ''}>{one ? (s.choices.length === 0 && !loads(state) ? 'One session cannot bring back what the project blocks' : own === 'inherit' ? 'Like the project' : 'Only in this session') : wait(project.id) ? 'Waiting for Apply' : own === 'inherit' ? (shared ? 'Loaded from a parent folder' : belongs ? 'Only in this project' : follows ? 'Follows global' : 'Not changed') : 'Set here'}</small>
             {own !== 'inherit' && <Button variant="bare" icon="undo" label={one ? 'Like the project again' : 'Reset to default here'} onClick={() => setDrafts(pick(drafts, project.id, s, 'inherit'))} />}
           </div>
         </div>
@@ -245,7 +248,7 @@ export function Sheet({ one, target, version, busy, over, close, save, way, proj
       <nav className="parts" aria-label="Parts">{parts.map((x) => <button key={x.value} type="button" aria-pressed={at === x.value} onClick={() => setPart(x.value)}>{x.label}{x.count ? <span>{x.count}</span> : null}</button>)}</nav>
       <section className={`part-body ${at === 'text' ? 'fill' : 'scroll'}`}>
         {at === 'text' && e.file && <Text key={e.file} setup={project.id} e={e} busy={busy} version={version} reach={one ? ', for every session and not only this one' : shared ? ', for every project below that folder' : belongs ? '' : ', for every project that uses it'} save={(file, was, text) => save(project.id, file, was, text)} />}
-        {at === 'projects' && s && <Others s={s} projects={others} names={names} drafts={drafts} setDrafts={setDrafts} set={set} />}
+        {at === 'projects' && s && <Others s={s} follows={follows} projects={others} names={names} drafts={drafts} setDrafts={setDrafts} set={set} />}
         {at === 'versions' && (
           <>
             {waits.map((p) => (

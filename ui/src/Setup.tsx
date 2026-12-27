@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react'
 import type { ScreenProps } from './App'
 import { type News, useGround, useNews } from './Changes'
 import { type Kind, ago, entriesOf, sizeOf, stateIn as stateOfEntry, switchesOf } from './kinds'
-import { type Drafts, type Entry, GLOBAL, type Setup, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, sayState, spelled, stateOf, titleOf, ENOUGH, noUse } from './model'
+import { type Drafts, type Entry, GLOBAL, type Part, type Setup, TOOL_SAYS, partName, partOf, type Switch as Sw, type Target, cost, flipOne, forgetOne, k, loads, ownState, plural, refId, sayState, spelled, stateOf, titleOf, ENOUGH, noUse } from './model'
 import { Sessions } from './Sessions'
 import { Button, Icon, Locked, Name, Search, Segmented, Switch, useWide } from './ui/controls'
 import { Swap } from './ui/diff'
@@ -21,11 +21,18 @@ function useOf(e: Entry, seen: number): string {
 }
 
 const ACCOUNT = 'From your claude.ai account'
+/** The parts of a list, as its first row of choices names them. */
+const PART: Record<Part, string> = { project: 'This project', global: 'Global', builtin: 'Built in', account: 'Your account', app: 'From an app' }
+/** The same in a sentence that counts them: 18 built-in skills. */
+const counted = (word: string, part: Part) => ({ project: `${word} of this project`, global: `global ${word}`, builtin: `built-in ${word}`, account: `${word} of your account`, app: `${word} from an app` })[part]
 const dayText = (t: number) => (new Date(t * 1000).toDateString() === new Date().toDateString() ? 'today' : `on ${new Date(t * 1000).toLocaleDateString('en', { day: 'numeric', month: 'short' })}`)
 
+/** Facts in one line. One that ends as a sentence is not followed by a comma. */
+const joined = (list: readonly string[]) => list.map((t, i) => (i === 0 || list[i - 1]!.endsWith('.') ? t[0]!.toUpperCase() + t.slice(1) : t)).map((t, i) => [t, i === 0 ? '' : list[i - 1]!.endsWith('.') ? ' ' : ', '] as const)
 /** What is worth saying beside the name: not what the group or the column already says. */
 const noteOf = (e: Entry): string => {
-  if (e.kind === 'memory' || e.note === 'Seen in your sessions' || e.note === ACCOUNT) return ''
+  if (e.kind === 'tool') return TOOL_SAYS[e.name] ?? ''
+  if (e.kind === 'memory' || e.builtin || e.note === 'Seen in your sessions' || e.note === ACCOUNT) return ''
   const t = e.note.replace(/, from your global settings$/, '')
   if (e.kind === 'hook') return t.replace(/^(At the start|On each message)/, '').replace(/^, /, '').replace(/^ ?\((.*?)\)/, (_, w: string) => `on ${w.replace(/, ([^,]*)$/, ' and $1')}`)
   return t.replace(/^(From your|Built into)/, (w) => w.toLowerCase())
@@ -39,7 +46,7 @@ function Wire({ s, name, belongs, setup, project, drafts, set, global, both }: {
   return (
     <>
       {both && <span className="at-global">{g && g.choices.length > 0 && <Switch bare on={loads(stateOf(g, GLOBAL, drafts))} label={`${name} in every project that follows global`} onChange={(v) => set(flipOne(drafts, GLOBAL, g, v))} />}</span>}
-      <span className="at-here">{s.choices.length === 0 && !loads(stateOf(s, setup, drafts)) ? <Locked bare label="Fixed" /> : <Switch bare on={loads(stateOf(s, setup, drafts))} label={`${name} in ${project}`} onChange={(v) => set(flipOne(drafts, setup, s, v))} />}</span>
+      <span className="at-here">{s.choices.length === 0 && !loads(stateOf(s, setup, drafts)) ? <Locked bare label="No switch" /> : <Switch bare on={loads(stateOf(s, setup, drafts))} label={`${name} in ${project}`} onChange={(v) => set(flipOne(drafts, setup, s, v))} />}</span>
     </>
   )
 }
@@ -82,7 +89,10 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
   const told = turned ? <small className="told"><b className="yours">{on ? 'Goes on' : 'Goes off'}</b>{waitsHere ? '' : ' in global'}, {shared.one ? 'in this session only' : 'waits for Apply'}</small>
     : fresh ? <small className="told"><b>{!on ? 'Went off' : fresh.again ? 'Back' : 'New'} {dayText(fresh.day)}</b>{s || e.kind === 'hook' || e.kind === 'memory' ? '' : ', no switch'}{on && s && e.used === 0 && !e.last_used && <span className={idle ? 'idle' : ''}>, {noUse(seenIn).toLowerCase()}</span>}</small> : null
   const blocked = shared.one && !!s && !on && s.choices.length === 0
-  const text = [blocked ? 'blocked in the project' : useOf(e, seenIn), noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '', own ? 'set here' : ''].filter(Boolean)
+  const use = blocked ? 'blocked in the project' : useOf(e, seenIn)
+  // What a built-in tool does comes first: its name alone says little.
+  const text = (e.kind === 'tool' ? [noteOf(e) && `${noteOf(e).replace(/\.$/, '')}.`, s ? use : (e.why ?? '')]
+    : [use, noteOf(e), missing.has(e) ? 'not in the last session' : '', !s && e.kind !== 'hook' && e.kind !== 'memory' ? 'no switch' : '']).concat(own ? 'set here' : '').filter(Boolean)
   const me = meOf(e)
   const here = picked !== null && same(picked, me)
   const together = e.kind === 'hook' || e.kind === 'memory'
@@ -91,7 +101,7 @@ function Row({ e, open, picked, top, missing, diff, news, ...shared }: { e: Entr
       <div className="thing-lead">
       <button type="button" className="thing-name" aria-current={here || undefined} onClick={() => open(me)}>
         <b>{turn && <i className="turn-sign" aria-hidden="true">{on ? '+' : '−'}</i>}<Name>{name}</Name></b>
-        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${sayState(s, s.inherited)} in global`} now={`${sayState(s, state)} here`} /></span> : text.length > 0 && <small>{text.map((t, i) => <span key={t} className={i === 0 && idle && !blocked ? 'idle' : ''}><Name>{i ? `, ${t}` : t[0]!.toUpperCase() + t.slice(1)}</Name></span>)}</small>)}
+        {told ?? (s && waiting(s, setup, drafts) ? <span className="thing-waits"><Waits s={s} {...shared} /></span> : diff && differs ? <span className="thing-waits"><Swap was={`${sayState(s, s.inherited)} in global`} now={`${sayState(s, state)} here`} /></span> : text.length > 0 && <small>{joined(text).map(([t, by], i) => <span key={t} className={text[i] === use && idle && !blocked ? 'idle' : ''}><Name>{by + t}</Name></span>)}</small>)}
       </button>
       {back && <Button icon="undo" label={`Undo the change to ${name}`} onClick={back}>Undo</Button>}
       </div>
@@ -110,24 +120,24 @@ const Master = ({ s, title, text, ...shared }: { s: Sw; title: string; text: str
   </li>
 )
 
-interface Props extends ScreenProps { kind: Kind; sheet: (t: Target, close?: () => void) => ReactNode }
-export function SetupPage({ kind, sheet, ...props }: Props) {
+interface Props extends ScreenProps { kind: Kind; /** Only this part of the list. */ part: Part | ''; setPart: (p: Part | '') => void; sheet: (t: Target, close?: () => void) => ReactNode }
+export function SetupPage({ kind, part, setPart, sheet, ...props }: Props) {
   if (kind.id === 'session') return <Sessions {...props} />
-  return <Things kind={kind} sheet={sheet} {...props} />
+  return <Things kind={kind} part={part} setPart={setPart} sheet={sheet} {...props} />
 }
 
 interface Group { title: string; note?: string; list: Entry[] }
 /** Hooks by the moment they run, memory by what loads at once, all else by where it is set, the heavier part first. */
-function groupsOf(kind: Kind, list: Entry[], here: string): Group[] {
+function groupsOf(kind: Kind, list: Entry[]): Group[] {
   const by = (title: string, is: (e: Entry) => boolean): Group => ({ title, list: list.filter(is) })
   if (kind.id === 'hook') return [by('At the start', (e) => e.when === 'startup'), by('On each message', (e) => e.when === 'message'), by('Around each tool call', (e) => e.when !== 'startup' && e.when !== 'message')]
   if (kind.id === 'memory') return [by('Loads at every start', (e) => e.tokens > 0), by('Read only when needed', (e) => e.tokens === 0)]
   const weight = (g: Group) => g.list.reduce((n, e) => n + e.tokens, 0)
-  return [by(`Only in ${here}`, (e) => e.scope === 'project'), by(ACCOUNT, (e) => e.scope !== 'project' && e.note === ACCOUNT), by('From your global setup', (e) => e.scope !== 'project' && e.note !== ACCOUNT)].sort((a, b) => weight(b) - weight(a))
+  return (Object.keys(PART) as Part[]).map((x) => by(partName(kind.many, x), (e) => partOf(e) === x)).sort((a, b) => weight(b) - weight(a))
 }
 
 const byWeight = (a: Entry, b: Entry) => Number(b.when === 'startup') - Number(a.when === 'startup') || b.tokens - a.tokens || a.name.localeCompare(b.name)
-function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version, one }: Props) {
+function Things({ kind, part, setPart, sheet, project, projects, names, drafts, setDrafts, open, target, setup, everywhere, version, one }: Props) {
   const lately = useNews(project, projects, version)
   // What came and went lately is about the project. For one session only what differs in it is red or green.
   const news = one ? () => undefined : lately
@@ -140,7 +150,13 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const name = names.get(id)!
   if (!data) return <main className="kind"><section className="kind-list"><header><h1>{kind.label}</h1><Reading what={`Reading the ${kind.label.toLowerCase()} of ${name}.`} load={setup} /></header></section></main>
 
-  const here = entriesOf(kind, data).sort(byWeight)
+  const every = entriesOf(kind, data).sort(byWeight)
+  // Hooks and memory are told apart by when they load and not by where they come from.
+  const parts = kind.id === 'hook' || kind.id === 'memory' ? [] : (Object.keys(PART) as Part[]).filter((x) => every.some((e) => partOf(e) === x))
+  const only = parts.find((x) => x === part)
+  /** All that this page speaks of: every number, filter and switch on it is about these. */
+  const here = only ? every.filter((e) => partOf(e) === only) : every
+  const [word, words] = only && parts.length > 1 ? [counted(kind.one, only), counted(kind.many, only)] : [kind.one, kind.many]
   const state = (e: Entry) => stateOfEntry(e, data as Setup, drafts)
   const on = here.filter((e) => loads(state(e)))
   const [size, today] = [sizeOf(here, data, drafts), sizeOf(here, data, {})]
@@ -165,7 +181,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const together = kind.id === 'hook' || kind.id === 'memory'
   const both = !one && (together || here.some((e) => e.scope !== 'project' && e.switch && !e.switch.shared && (global.get(refId(e.switch))?.choices.length ?? 0) > 0))
   const shared: Shared = { setup: id, project: name, drafts, set: setDrafts, global, both, one: !!one }
-  const groups = groupsOf(kind, shown, name).filter((g) => g.list.length > 0)
+  const groups = groupsOf(kind, shown).filter((g) => g.list.length > 0)
   // Beside the list something is always open: what was picked, else the heaviest thing nobody uses, else the heaviest.
   const chosen = target && here.some((e) => e.kind === target.kind) ? target : null
   const first = shown.find(isIdle) ?? groups[0]?.list[0]
@@ -177,11 +193,13 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
   const loaded = on.filter((e) => e.when === 'startup' && e.tokens > 0).length
   const peak = kind.id === 'hook' ? hookCost(project).peak : 0
 
-  const headline = here.length === 0 ? `No ${kind.many} here`
+  /** 16 of 17 while one is off, so the number agrees with the one on its button. */
+  const counts = on.length === here.length ? plural(on.length, word, words) : `${on.length} of ${plural(here.length, word, words)}`
+  const headline = here.length === 0 ? (kind.id === 'tool' ? 'Not named in the log yet' : `No ${kind.many} here`)
     : kind.id === 'hook' && size + peak === 0 ? `${plural(on.length, 'hook')}, none adds text`
     : kind.id === 'hook' ? <>Hooks add {k(size)} at the start{peak > 0 && `, then up to ${k(peak)} while you work`}</>
     : kind.id === 'memory' ? <>{k(size)} tokens<span> from {plural(loaded, 'memory file')}</span></>
-    : size > 0 ? <>{k(size)} tokens<span> from {plural(on.length, kind.one, kind.many)}</span></> : `${plural(on.length, kind.one, kind.many)} on`
+    : size > 0 ? <>{k(size)} tokens<span> from {counts}</span></> : `${counts} on`
   return (
     <main className={`kind ${kind.family}${here.length <= 6 ? ' few' : ''}`}>
       <section className="kind-list">
@@ -190,9 +208,10 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
           <h1>{headline}</h1>
           <p className="lead">
             {today !== size && <b className="yours">{k(Math.abs(today - size))} {size < today ? 'less' : 'more'} {one ? 'in this session' : 'once you apply'}. </b>}
-            {kind.id === 'memory' && here.length > loaded && `${here.length - loaded} more are read only when needed. `}{kind.about}
+            {kind.id === 'memory' && here.length > loaded && `${here.length - loaded} more are read only when needed. `}{kind.about}{kind.id === 'tool' && here.length === 0 && ' The log of the last session here does not name them. A new session with a current Claude Code will.'}
             {missing.size > 0 && ` ${missing.size} of these did not load in the last session here, so the Overview shows less.`}
           </p>
+          {parts.length > 1 && <Segmented label="Where they come from" value={only ?? ''} options={[{ value: '' as Part | '', label: `All ${kind.many}`, count: every.length }, ...parts.map((x) => ({ value: x as Part | '', label: PART[x], count: every.filter((e) => partOf(e) === x).length }))]} onChange={(x) => { setPart(x); open(null) }} />}
           {(here.some((e) => e.switch) || here.length > 8) && (
             <div className="kind-tools">
               {here.some((e) => e.switch) && <Segmented label="Show" value={show} options={filters} onChange={setShow} />}
@@ -208,7 +227,7 @@ function Things({ kind, sheet, project, projects, names, drafts, setDrafts, open
             {kind.id === 'memory' && <Master s={data.memory} title="All memory" text="One switch for all of it. Off means Claude neither reads nor writes it. The files stay." {...shared} />}
             {groups.map((g) => (
               <li key={g.title} className={`group${kind.id === 'memory' && g.list[0]!.tokens === 0 ? ' dense' : ''}`}>
-                <h2>{g.title}<span>{g.list.length}</span></h2>
+                {(together || (parts.length > 1 && !only)) && <h2>{g.title}<span>{g.list.length}</span></h2>}
                 <ul>{g.list.map((e, i) => <Row key={`${e.kind}:${e.switch?.key ?? e.name}:${e.note}:${i}`} e={e} {...row} />)}</ul>
               </li>
             ))}

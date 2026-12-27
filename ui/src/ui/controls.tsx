@@ -11,12 +11,14 @@ const PATHS = {
   refresh: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',
   close: 'M6 6l12 12M18 6L6 18',
   bolt: 'M13 2L5 13.5h6L10 22l9-12.5h-6.5z',
+  less: 'M6 15l6-6 6 6',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16.2 16.2L21 21',
   right: 'M9 6l6 6-6 6',
   skill: 'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',
   agent: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20c.8-3.6 3.6-5.5 7.5-5.5s6.7 1.9 7.5 5.5',
   plugin: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
   connector: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+  tool: 'M20.500 7.300a4.700 4.700 0 0 1-6.300 5.600l-6.500 6.500a2.050 2.050 0 0 1-2.900-2.900l6.500-6.500a4.700 4.700 0 0 1 5.600-6.300L14 6.600l.6 2.800 2.800.6z',
   instructions: 'M6 3h8l4 4v14H6zM9.5 12h5M9.5 16h5',
   memory: 'M7 4h10v16l-5-3.8L7 20z',
   hook: 'M15 3v11.5a4.5 4.5 0 0 1-9 0V12l3 2.5M12.5 3h5',
@@ -130,8 +132,8 @@ export function Menu({ label, icon, title, items }: { label: string; icon?: Icon
   )
 }
 
-/** `Fixed` is Claude Code itself; `No switch` is something only another app can turn off. */
-export const Locked = ({ label = 'Fixed', bare }: { label?: 'Fixed' | 'No switch'; /** Only the sign, where a column says the rest. */ bare?: boolean }) => <span className="wt-locked" title={bare ? label : undefined}><Icon name="lock" size={14} />{bare ? <span className="unseen">{label}</span> : label}</span>
+/** `Has to stay` is Claude Code itself; `No switch` is something only another app can turn off. */
+export const Locked = ({ label = 'No switch', bare }: { label?: 'Has to stay' | 'No switch'; /** Only the sign, where a column says the rest. */ bare?: boolean }) => <span className="wt-locked" title={bare ? label : undefined}><Icon name="lock" size={14} />{bare ? <span className="unseen">{label}</span> : label}</span>
 
 interface SegmentedProps<T extends string> { label: string; value: T; options: readonly { value: T; label: string; count?: number; dot?: string }[]; onChange: (v: T) => void }
 export const Segmented = <T extends string>({ label, value, options, onChange }: SegmentedProps<T>) => (

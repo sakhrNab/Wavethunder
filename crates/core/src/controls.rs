@@ -1,7 +1,8 @@
 //! The switches Claude Code really honours for one project, and how to read and write each.
 //!
 //! Checked against the official docs on 2026-12-24:
-//! - skills: `skillOverrides`; plugins: `enabledPlugins`; subagents: `permissions.deny`
+//! - skills: `skillOverrides`; plugins: `enabledPlugins`; subagents and tools: `permissions.deny`. A rule that is only
+//!   a tool's name takes its description out of the start, tried with Claude Code 2.1.358
 //! - instruction files: `claudeMdExcludes`; memory: `autoMemoryEnabled`; hooks: `disableAllHooks`
 //! - servers from `.mcp.json`: `disabledMcpjsonServers`
 //! - connectors and all other MCP servers: the project's `disabledMcpServers` in `~/.claude.json`,
@@ -29,6 +30,8 @@ pub enum Control {
     Memory,
     Hooks,
     Agent,
+    /// A tool of Claude Code by its name, or all tools of a server as `mcp__name`.
+    Tool,
     Limit,
     /// Ours: `calls` is the hook before every tool call, `status` the line in the terminal.
     Guard,
@@ -109,7 +112,7 @@ macro_rules! words {
 }
 pub(crate) use words;
 words!(Control, Control::Skill => "skill", Control::Plugin => "plugin", Control::Server => "server", Control::McpJson => "mcpjson",
-    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Limit => "limit",
+    Control::Instructions => "instructions", Control::Memory => "memory", Control::Hooks => "hooks", Control::Agent => "agent", Control::Tool => "tool", Control::Limit => "limit",
     Control::Guard => "guard", Control::Hook => "hook", Control::Job => "job");
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -261,7 +264,10 @@ impl Layers {
             all.extend(keys(&l["enabledPlugins"]).into_iter().map(|k| Ref::new(Control::Plugin, k)));
             all.extend(texts(&l["disabledMcpjsonServers"]).into_iter().map(|k| Ref::new(Control::McpJson, k)));
             all.extend(texts(&l["claudeMdExcludes"]).into_iter().map(|k| Ref::new(Control::Instructions, k)));
-            all.extend(texts(&l["permissions"]["deny"]).iter().filter_map(|r| r.strip_prefix("Agent(")?.strip_suffix(')')).map(|k| Ref::new(Control::Agent, k)));
+            all.extend(texts(&l["permissions"]["deny"]).iter().filter_map(|r| match r.strip_prefix("Agent(") {
+                Some(a) => a.strip_suffix(')').map(|k| Ref::new(Control::Agent, k)),
+                None => (!r.contains(['(', '*'])).then(|| Ref::new(Control::Tool, r)),
+            }));
             all.extend(texts(&self.entry["disabledMcpServers"]).into_iter().map(|k| Ref::new(Control::Server, k)));
         }
         all.into_iter().map(|r| (self.own(&r), r)).filter(|(s, _)| *s != State::Inherit).map(|(s, r)| (r, s)).collect()
@@ -339,15 +345,16 @@ impl Layers {
 }
 
 fn additive(c: Control) -> bool {
-    matches!(c, Control::Server | Control::McpJson | Control::Instructions | Control::Agent)
+    matches!(c, Control::Server | Control::McpJson | Control::Instructions | Control::Agent | Control::Tool)
 }
 
 fn listed(list: &Value, key: &str) -> State {
     if list.as_array().is_some_and(|a| a.iter().any(|x| x == key)) { State::Off } else { State::Inherit }
 }
 
-fn agent_rule(key: &str) -> String {
-    format!("Agent({key})")
+/// How a rule names a subagent or a tool.
+fn rule(r: &Ref) -> String {
+    if r.control == Control::Agent { format!("Agent({})", r.key) } else { r.key.clone() }
 }
 
 pub fn read(v: &Value, r: &Ref) -> State {
@@ -369,7 +376,7 @@ pub fn read(v: &Value, r: &Ref) -> State {
         Control::Hooks => flag(v["disableAllHooks"].as_bool().map(|off| !off)),
         Control::McpJson => listed(&v["disabledMcpjsonServers"], &r.key),
         Control::Instructions => listed(&v["claudeMdExcludes"], &r.key),
-        Control::Agent => listed(&v["permissions"]["deny"], &agent_rule(&r.key)),
+        Control::Agent | Control::Tool => listed(&v["permissions"]["deny"], &rule(r)),
         Control::Server => listed(&v["disabledMcpServers"], &r.key),
         Control::Limit => limits::read(v, &r.key),
         Control::Guard if r.key == STATUS => if guard::status_is_ours(v) { State::On } else { State::Inherit },
@@ -463,13 +470,13 @@ pub fn write(v: &mut Value, r: &Ref, s: State) -> Result<(), String> {
         }
         Control::McpJson => list(object(v, "The settings file")?, "disabledMcpjsonServers", &r.key, off),
         Control::Instructions => list(object(v, "The settings file")?, "claudeMdExcludes", &r.key, off),
-        Control::Agent => {
+        Control::Agent | Control::Tool => {
             let top = object(v, "The settings file")?;
             if !off && !top.contains_key("permissions") {
                 return Ok(());
             }
             let p = object(top.entry("permissions").or_insert(Value::Null), "permissions")?;
-            list(p, "deny", &agent_rule(&r.key), off)?;
+            list(p, "deny", &rule(r), off)?;
             if p.is_empty() {
                 top.shift_remove("permissions");
             }
@@ -549,7 +556,7 @@ fn place(r: &Ref) -> (&'static [&'static str], String) {
         Control::Hooks => (&[], "disableAllHooks".into()),
         Control::McpJson => (&["disabledMcpjsonServers"], r.key.clone()),
         Control::Instructions => (&["claudeMdExcludes"], r.key.clone()),
-        Control::Agent => (&["permissions", "deny"], agent_rule(&r.key)),
+        Control::Agent | Control::Tool => (&["permissions", "deny"], rule(r)),
         Control::Server => (&["disabledMcpServers"], r.key.clone()),
         Control::Limit => (if limits::find(&r.key).is_some_and(|l| l.env) { &["env"] } else { &[] }, r.key.clone()),
         Control::Guard | Control::Hook | Control::Job => (&[], STATUS_LINE.into()),

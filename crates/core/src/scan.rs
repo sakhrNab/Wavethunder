@@ -2,9 +2,9 @@
 
 use crate::{
     catalog::{control_of, mcp_json, own_servers, plugins, switch},
-    controls::Layers,
+    controls::{Control, Layers},
     kept::{Kept, Log, side_by_side},
-    startup::{Builder, Item, Scope, When, hook_when, script_name, server_of},
+    startup::{Builder, Item, OWN_TOOL, Scope, When, hook_when, script_name, server_of},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +28,8 @@ const TIMELINE_STEPS: usize = 160;
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub generated: u64,
+    /// The names of connectors that sessions only know by an id.
+    pub names: BTreeMap<String, String>,
     pub projects: Vec<Project>,
     pub features: &'static [crate::editions::Feature],
 }
@@ -47,8 +49,10 @@ pub struct Project {
     pub version: Option<String>,
     /// Real number from the session's first reply.
     pub start_tokens: u64,
-    /// `start_tokens` minus every estimated item: tool definitions and the first message.
+    /// `start_tokens` minus every estimated item: the first message and what Claude Code puts around it.
     pub unexplained_tokens: i64,
+    /// The log notes which tools were sent. Older versions of Claude Code did not, so there they are in the line above.
+    pub tools_known: bool,
     pub use_sessions: usize,
     pub items: Vec<Item>,
     pub timeline: Vec<Pulse>,
@@ -83,6 +87,9 @@ impl Logs {
 
 pub(crate) struct Start {
     attachments: Vec<Value>,
+    tools: Vec<Value>,
+    /// Begun by a program, such as `claude -p`.
+    scripted: bool,
     pub tokens: u64,
     pub version: Option<String>,
     pub started: Option<i64>,
@@ -104,6 +111,7 @@ impl Start {
                 b.attachment(a, home, path, servers);
             }
         }
+        b.tools(&self.tools, servers);
         b
     }
 }
@@ -131,14 +139,21 @@ pub(crate) fn epoch(t: &str) -> Option<i64> {
 }
 
 pub(crate) fn read_start(path: &Path) -> Option<Start> {
-    let (mut attachments, mut version, mut cwd, mut started) = (Vec::new(), None, None, None);
+    let (mut attachments, mut tools, mut version, mut cwd, mut started, mut scripted) = (Vec::new(), Vec::new(), None, None, None, false);
     for line in lines(path) {
         let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
         version = version.or_else(|| d["version"].as_str().map(str::to_string));
         started = started.or_else(|| d["timestamp"].as_str().and_then(epoch));
         cwd = cwd.or_else(|| d["cwd"].as_str().map(str::to_string));
+        scripted |= d["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"));
         match d["type"].as_str() {
             Some("attachment") => attachments.push(d["attachment"].clone()),
+            // Side questions, such as one for a title, have a request of their own with fewer tools or none.
+            Some("api-request-shape") => {
+                if let Some(t) = d["shape"]["tools"].as_array().filter(|t| t.len() > tools.len()) {
+                    tools.clone_from(t);
+                }
+            }
             Some("assistant") => {
                 let u = &d["message"]["usage"];
                 let tokens: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
@@ -146,7 +161,7 @@ pub(crate) fn read_start(path: &Path) -> Option<Start> {
                     .filter_map(|k| u[*k].as_u64())
                     .sum();
                 if tokens > 0 {
-                    return Some(Start { attachments, tokens, version, started, cwd });
+                    return Some(Start { attachments, tools, scripted, tokens, version, started, cwd });
                 }
             }
             _ => {}
@@ -155,7 +170,7 @@ pub(crate) fn read_start(path: &Path) -> Option<Start> {
     None
 }
 
-/// Counts tool use by server, skill and subagent.
+/// Counts tool use by server, skill, subagent and own tool.
 fn count_use(path: &Path) -> BTreeMap<String, usize> {
     let mut used = BTreeMap::new();
     for line in lines(path).filter(|l| l.contains("\"tool_use\"")) {
@@ -172,6 +187,9 @@ fn count_use(path: &Path) -> BTreeMap<String, usize> {
             };
             if let Some(k) = key {
                 *used.entry(k.to_lowercase()).or_default() += 1;
+            }
+            if server_of(name).is_none() {
+                *used.entry(format!("{OWN_TOOL}{}", name.to_lowercase())).or_default() += 1;
             }
         }
     }
@@ -284,15 +302,34 @@ fn find<'a>(dir: &'a Path, logs: &Logs) -> Option<Found<'a>> {
         .filter_map(|e| e.metadata().ok().map(|m| (m.modified().map_or(0, secs), m.len(), e.path())))
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
+    // The next start will be most like the one that began last, whichever log was written to since. One by a script loads
+    // less on purpose. A session that was continued in a new log has the same start there, but without its tools.
     let start = files
         .iter()
         .take(START_SESSIONS)
         .map(|f| logs.starts.get(f, read_start))
-        .find(|s| s.as_ref().as_ref().is_some_and(Start::complete))?;
+        .filter(|s| s.as_ref().as_ref().is_some_and(Start::complete))
+        .max_by_key(|s| s.as_ref().as_ref().map(|s| (!s.scripted, s.started, !s.tools.is_empty())))?;
     Some(Found { dir, files, start })
 }
 
-fn measure(found: &Found, home: &Path, config: &Value, logs: &Logs) -> Option<Project> {
+/// The Claude app keeps the name of each connector it gave to a session beside its id. Nothing else is taken from there.
+pub fn app_names(home: &Path) -> BTreeMap<String, String> {
+    let app = if cfg!(any(target_os = "macos", windows)) { crate::apply::data_dir(home).with_file_name("Claude") } else { home.join(".config/Claude") };
+    let inside = |d: PathBuf| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
+    let mut names = BTreeMap::new();
+    for f in inside(app.join("claude-code-sessions")).flat_map(inside).flat_map(inside).filter(|f| f.extension().is_some_and(|x| x == "json")) {
+        let Some(v) = fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        for c in v["remoteMcpServersConfig"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(name)) = (c["uuid"].as_str(), c["name"].as_str().filter(|n| !n.trim().is_empty())) {
+                names.insert(id.to_string(), format!("{name} (Claude app)"));
+            }
+        }
+    }
+    names
+}
+
+fn measure(found: &Found, home: &Path, config: &Value, logs: &Logs, names: &BTreeMap<String, String>) -> Option<Project> {
     let (dir, files, sample) = (found.dir, &found.files, found.sample());
     let last_used = files.first()?.0;
     let start = found.start.as_ref().as_ref()?;
@@ -315,11 +352,23 @@ fn measure(found: &Found, home: &Path, config: &Value, logs: &Logs) -> Option<Pr
     let layers = Layers::project(home, path, config);
     let named = plugins(&layers);
     for i in &mut items {
+        if let Some(n) = names.get(&i.key) {
+            i.name.clone_from(n);
+        }
+    }
+    let mut stay = Vec::new();
+    for i in &mut items {
         match control_of(i, home, config, &shared, &own, &named) {
-            Ok(r) => i.switch = Some(switch(&layers, r)),
+            Ok(r) => {
+                if r.control == Control::Tool {
+                    stay.extend(i.split_instructions());
+                }
+                i.switch = Some(switch(&layers, r));
+            }
             Err(why) => i.why = Some(why),
         }
     }
+    items.extend(stay);
 
     let explained: usize = items.iter().filter(|i| i.when == When::Startup).map(|i| i.tokens).sum();
     Some(Project {
@@ -335,6 +384,7 @@ fn measure(found: &Found, home: &Path, config: &Value, logs: &Logs) -> Option<Pr
         version: start.version.clone(),
         start_tokens: start.tokens,
         unexplained_tokens: start.tokens as i64 - explained as i64,
+        tools_known: !start.tools.is_empty(),
         use_sessions: sample.len(),
         items,
         timeline: hooks.timeline.clone(),
@@ -364,9 +414,10 @@ pub fn scan_again(home: &Path, logs: &Logs) -> Report {
             logs.uses.get(log, count_use);
         }
     });
-    let mut projects: Vec<Project> = side_by_side(&found, |f| measure(f, home, &config, logs)).into_iter().flatten().collect();
+    let names = app_names(home);
+    let mut projects: Vec<Project> = side_by_side(&found, |f| measure(f, home, &config, logs, &names)).into_iter().flatten().collect();
     projects.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.id.cmp(&b.id)));
-    Report { generated: secs(SystemTime::now()), projects, features: crate::editions::FEATURES }
+    Report { generated: secs(SystemTime::now()), names, projects, features: crate::editions::FEATURES }
 }
 
 /// Startup tokens by scope, for summaries.

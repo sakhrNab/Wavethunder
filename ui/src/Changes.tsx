@@ -27,7 +27,7 @@ export function known(projects: readonly Project[]) {
 }
 export type Known = ReturnType<typeof known>
 
-export const NOUN: Record<string, string> = { connector: 'connector', mcp: 'MCP server', skill: 'skill', agent: 'subagent', instructions: 'instructions', memory: 'memory', hook: 'hook' }
+export const NOUN: Record<string, string> = { connector: 'connector', mcp: 'MCP server', skill: 'skill', agent: 'subagent', tool: 'built-in tool', instructions: 'instructions', memory: 'memory', hook: 'hook' }
 
 /** One thing in one project, as it is set now, with the switch to change it. */
 export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set, said }: { t: Seen; id: string; info: Known; said?: boolean } & Pick<ScreenProps, 'projects' | 'names' | 'drafts' | 'setDrafts' | 'set'>) {
@@ -45,7 +45,7 @@ export function NowSwitch({ t, id, info, projects, names, drafts, setDrafts, set
 }
 
 type Sign = Entry['kind'] | 'limit' | 'guard'
-export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit', guard: 'guard', hook: 'hook', job: 'guard' }
+export const KIND_OF: Record<Ref['control'], Sign> = { skill: 'skill', server: 'connector', mcpjson: 'connector', plugin: 'plugin', agent: 'agent', tool: 'tool', instructions: 'instructions', memory: 'memory', hooks: 'hook', limit: 'limit', guard: 'guard', hook: 'hook', job: 'guard' }
 /** The sign of a kind, in its colour. */
 export const Mark = ({ kind }: { kind: Sign }) => (kind === 'limit' || kind === 'guard' ? <span className="kind-mark core"><Icon name={kind} size={15} /></span> : <span className={`kind-mark ${kindOf(kind).family}`}><Icon name={iconOf(kind)} size={15} /></span>)
 

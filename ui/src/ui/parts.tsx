@@ -1,7 +1,7 @@
 /** What the pages share about switching: the preview while pointing at a switch, and what things cost. */
 import { useState } from 'react'
 import type { ScreenProps } from '../App'
-import { plainFile, type Drafts, type Project, type Source, flip, hookLevels, idle, isOn, k, live, noSwitch, plural, startupSources, sum, totals } from '../model'
+import { plainFile, tokensOf, type Drafts, type Project, type Source, flip, hookLevels, idle, isOn, k, live, noSwitch, plural, startupSources, sum, totals } from '../model'
 
 export function useLever({ project, drafts, setDrafts }: ScreenProps) {
   const [ghost, setGhost] = useState<Drafts | null>(null)
@@ -30,7 +30,7 @@ export type Lever = ReturnType<typeof useLever>
 
 /** Rough tokens that repeating hooks added over the sampled session. */
 export function hookCost(p: Project) {
-  const of = (when: string) => Math.round(p.timeline.filter((x) => x.when === when).reduce((n, x) => n + x.chars, 0) / 4)
+  const of = (when: string) => Math.round(p.timeline.filter((x) => x.when === when).reduce((n, x) => n + tokensOf(x.chars), 0))
   return { total: of('message') + of('tool'), peak: Math.max(0, ...hookLevels(p)), messages: p.timeline_messages }
 }
 export const hookText = (p: Project) => {

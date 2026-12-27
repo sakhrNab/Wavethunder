@@ -1,12 +1,12 @@
 /** Overview: one bolt splits until every branch lands on the group it stands for. A branch is as thick as
- *  the tokens behind it. Bright branches can be changed; the dark one is Claude Code itself. */
+ *  the tokens behind it. The dark one is Claude Code itself, of which only some tools can go. */
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenProps } from './App'
 import { Against } from './Against'
 import { type Load, strike, thick } from './bolt'
 import { useGround } from './Changes'
 import { Cut, unusedIn } from './Cut'
-import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, type Session, spelled, type Source, k, loadedIn, locked, noSwitch, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
+import { ENOUGH, type Entry, FAMILY_LABEL, type Family, type Kinds, type Project, SCOPE_LABEL, TOOL_SAYS, type Session, spelled, type Source, k, loadedIn, locked, noSwitch, noUse, partOf, plural, repeatingHooks, startupSources, targetOf, unusedTool } from './model'
 import { Button, Icon, type IconName, Name, Switch } from './ui/controls'
 import { Pile } from './ui/pile'
 import { DIGITS, Flow } from './ui/flow'
@@ -16,7 +16,7 @@ import './strike.css'
 const HERO = 356
 /** From the thinnest branch to the thickest, so the bolt runs out into a hair and the words stay clear of it. */
 const ORDER: Family[] = ['hooks', 'rules', 'skills', 'tools', 'core']
-const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'lock' }
+const ICON: Record<Family, IconName> = { tools: 'connector', skills: 'skill', rules: 'instructions', hooks: 'hook', core: 'tool' }
 /** The page that lists a source's parts one by one. */
 const kindOf = (s: Source): Kinds => (s.id.startsWith('plugin:') ? 'plugin' : s.items[0]?.kind === 'system' ? 'skill' : (s.items[0]?.kind as Kinds))
 
@@ -42,30 +42,68 @@ function Bolt({ w, clear, branches }: { w: number; clear: number; branches: Bran
 function Row({ s, lever, open, deeper }: { s: Source; lever: Lever } & Pick<ScreenProps, 'open' | 'deeper'>) {
   const on = lever.on(s)
   const one = s.items.length === 1 || s.id.startsWith('plugin:') ? s.items[0] : undefined
+  const says = one?.kind === 'tool' ? TOOL_SAYS[one.name] : undefined
   return (
     <li className={`load${on ? '' : ' off'}${on === lever.was(s) ? '' : on ? ' came' : ' went'}`}>
-      <button type="button" className="load-name" onClick={() => (one ? open(targetOf(one)) : deeper(kindOf(s)))}>
+      <button type="button" className="load-name" onClick={() => (one ? open(targetOf(one)) : deeper(kindOf(s), partOf(s.items[0]!)))}>
         <span><Name>{short(s)}</Name></span>
-        {s.family === 'tools' && s.used === 0 && !noSwitch(s) && <small className={on && unusedTool(s) ? 'idle' : ''}>{unusedTool(s) ? `No use in ${loadedIn(s)} sessions` : 'Too early to say'}</small>}
+        {says && <small>{says.split('. ')[0]}</small>}
+        {s.family === 'tools' && s.used === 0 && !noSwitch(s) && <small className={on && unusedTool(s) ? 'idle' : ''}>{noUse(loadedIn(s))}</small>}
+        {says && unusedTool(s) && <small className={on ? 'idle' : ''}>{noUse(loadedIn(s))}</small>}
       </button>
       <span className="load-size">{k(on ? lever.live(s) : s.tokens)}</span>
-      {noSwitch(s) || s.family === 'hooks' ? <span className="load-lock" title={noSwitch(s) ? 'The Claude app adds this one' : 'All hooks switch together'}>{noSwitch(s) && <Icon name="lock" size={14} />}</span>
+      {noSwitch(s) || s.family === 'hooks' ? <span className="load-lock" title={noSwitch(s) ? s.items[0]?.why ?? 'No switch' : 'All hooks switch together'}>{noSwitch(s) && <Icon name="lock" size={14} />}</span>
         : <Switch bare on={on} label={`${s.name} in this project`} onChange={(v) => lever.apply(lever.flipped([s], v))} onPreview={(show) => lever.preview(show ? lever.flipped([s], !on) : null)} />}
     </li>
   )
 }
 
-const SHOWN = { global: 5, project: 3 }
-function Landing({ family, sources, lever, open, deeper, children }: { family: Family; sources: Source[]; lever: Lever; children?: ReactNode } & Pick<ScreenProps, 'open' | 'deeper'>) {
+/** How many lines a group shows before "more". */
+const SHOWN = { global: 5, project: 3, core: 3 }
+const More = ({ open, n, toggle }: { open: boolean; n: number; toggle: () => void }) => <Button variant="bare" icon={open ? 'less' : 'chevron'} expanded={open} onClick={toggle}>{open ? 'Show fewer' : `${n} more`}</Button>
+
+/** The part of Claude Code that stays, each line with the reason. Tools with the same reason share a line. */
+function Stays({ sources, known }: { sources: Source[]; known: boolean }) {
+  const lines = new Map<string, { names: string[]; tokens: number; note: string }>()
+  for (const s of sources) {
+    const i = s.items[0]
+    const [key, name, note] = s.scope === 'rest'
+      ? known ? ['rest', SCOPE_LABEL.rest, 'Your message, the date, your folder and reminders.'] as const
+        : ['rest', 'Not named in the log', 'Its own tools and your first message. The log of the last session here does not name them. A new session with a current Claude Code will.'] as const
+      : i?.kind === 'tool' ? [i.why ?? '', i.name, i.why ?? ''] as const
+      : i?.id.endsWith(':prompt') ? ['prompt', 'Its own instructions', 'They tell Claude how to work.'] as const
+      : ['names', plural(i?.count ?? 0, 'more tool'), 'Only their names. The rest of each loads when Claude needs it.'] as const
+    const was = lines.get(key)
+    lines.set(key, { names: [...(was?.names ?? []), name], tokens: (was?.tokens ?? 0) + s.tokens, note })
+  }
+  const list = [...lines.values()].sort((a, b) => b.tokens - a.tokens)
+  const [whole, setWhole] = useState(false)
+  return (
+    <div className="land-group">
+      <header><h3>Has to stay<span>{k(list.reduce((n, l) => n + l.tokens, 0))}</span></h3><span className="load-lock"><Icon name="lock" size={14} /></span></header>
+      <dl>{(whole ? list : list.slice(0, SHOWN.core)).map((l) => <div key={l.names[0]}><dt>{l.names.length > 1 ? 'File and command tools' : l.names[0]}</dt><dd>{k(l.tokens)}</dd><p>{l.names.length > 1 && `${l.names.join(', ')}. `}{l.note}</p></div>)}</dl>
+      {list.length > SHOWN.core && <More open={whole} n={list.length - SHOWN.core} toggle={() => setWhole(!whole)} />}
+    </div>
+  )
+}
+
+/** What a group of switches is about: where the things come from. Which project a switch counts for is said at the top. */
+const groupName = (family: Family, scope: 'global' | 'project', all: Source[]) =>
+  family === 'core' ? 'You can switch off' : scope === 'project' ? 'Only here' : family === 'tools' && all.every((s) => s.items.every((i) => ['account', 'app'].includes(partOf(i)))) ? 'Account and apps' : 'In every project'
+function Landing({ family, sources, known, lever, open, deeper, children }: { family: Family; /** The log names Claude Code's own tools. */ known: boolean; sources: Source[]; lever: Lever; children?: ReactNode } & Pick<ScreenProps, 'open' | 'deeper'>) {
   const size = (list: Source[]) => list.reduce((n, s) => n + lever.live(s), 0)
   const total = size(sources)
+  /** Groups shown whole, not only their heaviest. */
+  const [whole, setWhole] = useState<readonly string[]>([])
   const group = (scope: 'global' | 'project') => {
-    const all = sources.filter((s) => s.scope === scope).sort((a, b) => Number(unusedTool(b)) - Number(unusedTool(a)) || b.tokens - a.tokens)
+    const all = sources.filter((s) => s.scope === scope && !locked(s)).sort((a, b) => Number(unusedTool(b)) - Number(unusedTool(a)) || b.tokens - a.tokens)
     if (all.length === 0) return null
     const can = all.filter((s) => !noSwitch(s))
     const on = can.filter((s) => lever.on(s))
-    const what = scope === 'global' ? 'From global' : 'Only here'
-    const shown = all.slice(0, SHOWN[scope])
+    const what = groupName(family, scope, all)
+    const most = SHOWN[family === 'core' ? 'core' : scope]
+    const wide = whole.includes(scope)
+    const shown = wide ? all : all.slice(0, most)
     return (
       <div className="land-group">
         <header>
@@ -73,7 +111,7 @@ function Landing({ family, sources, lever, open, deeper, children }: { family: F
           {can.length > 0 && <Switch bare on={on.length > 0} mixed={on.length > 0 && on.length < can.length} label={`All ${FAMILY_LABEL[family]}, ${what.toLowerCase()}`} onChange={(v) => lever.apply(lever.flipped(can, v))} onPreview={(s) => lever.preview(s ? lever.flipped(can, on.length === 0) : null)} />}
         </header>
         <ul>{shown.map((s) => <Row key={s.id} s={s} lever={lever} open={open} deeper={deeper} />)}</ul>
-        {all.length > shown.length && <Button variant="bare" icon="right" onClick={() => deeper(kindOf(all.at(-1)!))}>{all.length - shown.length} more</Button>}
+        {all.length > most && <More open={wide} n={all.length - shown.length} toggle={() => setWhole(wide ? whole.filter((x) => x !== scope) : [...whole, scope])} />}
       </div>
     )
   }
@@ -82,17 +120,9 @@ function Landing({ family, sources, lever, open, deeper, children }: { family: F
       <span className="mark"><Icon name={ICON[family]} size={20} /></span>
       <h2>{FAMILY_LABEL[family]}</h2>
       <b className="landing-size">{k(total)}</b>
-      {family === 'core' ? (
-        <div className="land-group">
-          <header><h3>Cannot be changed</h3></header>
-          <dl>
-            {[...sources].sort((a, b) => b.tokens - a.tokens).map((s) => (
-              <div key={s.id}><dt>{s.scope === 'rest' ? SCOPE_LABEL.rest : 'Listed in the log'}</dt><dd>{k(s.tokens)}</dd>
-                <p>{s.scope === 'rest' ? 'What was measured minus everything the log lists: Claude Code\'s own instructions and tools, and your first message.' : 'Tools and helpers that are part of Claude Code.'}</p></div>
-            ))}
-          </dl>
-        </div>
-      ) : <>{group('global')}{group('project')}{children}</>}
+      {family === 'core' && total > 0 && <span className="landing-split" aria-hidden="true"><i style={{ width: `${(size(sources.filter((s) => !locked(s))) / total) * 100}%` }} /></span>}
+      {group('global')}{group('project')}{children}
+      {family === 'core' && <Stays sources={sources.filter(locked)} known={known} />}
     </section>
   )
 }
@@ -147,7 +177,8 @@ export function Startup(props: ScreenProps) {
 
   const shown = lever.next ?? lever.now
   const waits = shown.after - lever.today.after
-  const fixed = shown.byScope.fixed + shown.byScope.rest
+  /** Everything with a lock, whichever column it stands in. */
+  const fixed = startupSources(project).filter((s) => locked(s) || noSwitch(s)).reduce((n, s) => n + s.tokens, 0)
   const branches = families.map(({ family, sources }, i): Branch => {
     const n = sources.reduce((m, s) => m + lever.live(s), 0)
     return { id: family, x: place.at[i] ?? 0, width: thick(n, project.start_tokens), on: n > 0, loads: sources.map((s) => ({
@@ -159,7 +190,7 @@ export function Startup(props: ScreenProps) {
   const list = lever.unused
   const later = hookCost(project).peak
   const off = lever.flipped(list, false)
-  let say: ReactNode = <>{k(shown.after - fixed)} of it is yours to change. The other {k(fixed)} is Claude Code itself.{lever.today.saved > 0 && ` You saved ${k(lever.today.saved)} since the last session.`}</>
+  let say: ReactNode = <>{k(shown.after - fixed)} of it is yours to change. The other {k(fixed)} has to stay: mostly what Claude Code needs, and your first message.{lever.today.saved > 0 && ` You saved ${k(lever.today.saved)} since the last session.`}</>
   const evidence = unused.length > 0 ? ` ${plural(unused.length, 'thing')} in it had no use, though ${ENOUGH} sessions or more loaded ${unused.length === 1 ? 'it' : 'them'}.` : early.length > 0 ? ` ${plural(early.length, 'thing')} had no use yet, but loaded in fewer than ${ENOUGH} sessions, so it is too early to say.` : ''
   if (waits !== 0) say = <><b className="yours">{k(Math.abs(waits))} {waits < 0 ? 'less' : 'more'}</b> than {props.one ? 'any other session here' : 'now'}{lever.next ? ', if you switch this' : props.one ? '' : ', once you apply'}.{shown.unknown > 0 && ` Plus ${plural(shown.unknown, 'thing')} not measured yet.`}</>
 
@@ -169,15 +200,15 @@ export function Startup(props: ScreenProps) {
         {place.w > 0 && <Bolt w={place.w} clear={place.clear} branches={branches} />}
         <header className={`strike-head${families.length < 3 ? ' few' : ''}`} style={{ height: HERO }}>
           <h1><b>{k(shown.after)}</b> tokens before you type</h1>
-          <p className="lead" aria-live="polite">{say}{waits === 0 && evidence}</p>
+          <p className="lead" aria-live="polite">{say}{waits === 0 && evidence} These switches are only for {props.one ? 'this session' : props.names.get(project.id)}.</p>
           {list.length > 0 ? (
             <div className="strike-act">
               <span onPointerEnter={() => lever.preview(off)} onPointerLeave={() => lever.preview(null)}>
-                <Button variant={waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.length === 1 ? 'connector' : 'connectors'}{props.one ? ' in this session' : ''}, save {k(lever.unusedTokens)}</Button>
+                <Button variant={waits === 0 ? 'primary' : 'quiet'} onClick={() => lever.apply(off)}>Switch off {list.length} unused {list.every((s) => s.family === 'tools') ? (list.length === 1 ? 'connector' : 'connectors') : list.length === 1 ? 'tool' : 'connectors and tools'}{props.one ? ' in this session' : ''}, save {k(lever.unusedTokens)}</Button>
               </span>
               {unused.length > list.length && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See all ${unused.length} unused`}</Button>}
             </div>
-          ) : <div className="strike-act">{listed.length > 0 && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See ${plural(listed.length, 'thing')} ${unused.length > 0 ? 'with no use found' : 'not used yet'}`}</Button>}{!cutting && listed.length === 0 && <small>{lever.tools ? 'Every connector you can still switch off was used here.' : 'No connector is switched on here that this app can switch off.'}</small>}</div>}
+          ) : <div className="strike-act">{listed.length > 0 && <Button expanded={cutting} onClick={() => setCutting(!cutting)}>{cutting ? 'Back to all groups' : `See ${plural(listed.length, 'thing')} ${unused.length > 0 ? 'with no use found' : 'not used yet'}`}</Button>}{!cutting && listed.length === 0 && props.setup.data && <small>{lever.tools ? 'Every connector you can still switch off was used here.' : 'No connector is switched on here that this app can switch off.'}</small>}</div>}
         </header>
         {cutting && props.setup.data && (
           <>
@@ -186,7 +217,7 @@ export function Startup(props: ScreenProps) {
           </>
         )}
         {!cutting && <div className="landings" style={{ '--n': families.length } as React.CSSProperties}>
-          {families.map(({ family, sources }) => <Landing key={family} family={family} sources={sources} lever={lever} open={open} deeper={deeper}>
+          {families.map(({ family, sources }) => <Landing key={family} family={family} known={project.tools_known === true} sources={sources} lever={lever} open={open} deeper={deeper}>
             {family === 'hooks' && later > 0 && (
               <div className="land-group">
                 <header><h3>While you work<span>up to {k(later)} more</span></h3></header>

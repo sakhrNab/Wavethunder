@@ -1,6 +1,6 @@
 //! What came into the sessions since the person last looked, and what one project loaded on every day before.
 
-use crate::{catalog::listed, controls::Control, scan::Project, store::{Store, Thing}};
+use crate::{catalog::{listed, named_things, things_of}, controls::Control, scan::Project, store::{Store, Thing}};
 use serde::Serialize;
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
@@ -61,7 +61,12 @@ fn fresh(runs: &[Run], since: i64) -> Vec<Fresh> {
         return Vec::new();
     }
     let from = old.partition_point(|r| r.at < since - KNOWN_FOR).min(old.len().saturating_sub(KNOWN_AT_LEAST));
-    let before: BTreeMap<i64, Option<i64>> = old[from..].iter().flat_map(|r| &r.things).map(|(t, n)| (*t, *n)).collect();
+    // The most it weighed, for not every log notes all of it.
+    let mut before: BTreeMap<i64, Option<i64>> = BTreeMap::new();
+    for (t, n) in old[from..].iter().flat_map(|r| &r.things) {
+        let most = before.entry(*t).or_insert(*n);
+        *most = (*most).max(*n);
+    }
     let still = &new[new.len().saturating_sub(STILL)..];
     let mut out = BTreeMap::new();
     for r in new {
@@ -94,7 +99,8 @@ pub fn count(items: &[Came], projects: &[Project]) -> usize {
 }
 
 fn runs(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<Run>, String> {
-    listed(home, p, store)?.iter().map(|s| Ok(Run { at: s.begun(), things: store.session_things(&s.id)?.into_iter().collect() })).collect()
+    let list = listed(home, p, store)?;
+    Ok(list.iter().zip(things_of(&list, store)?).map(|(s, on)| Run { at: s.begun(), things: on.into_iter().collect() }).collect())
 }
 
 /// The largest first, counting every project it reached.
@@ -106,7 +112,7 @@ pub fn news(home: &Path, projects: &[Project], store: &mut Store, now: i64) -> R
     for p in projects.iter().filter(|p| p.exists && !p.temporary) {
         lists.push((p, fresh(&runs(home, p, store)?, since)));
     }
-    let names: BTreeMap<i64, Thing> = store.things()?.into_iter().collect();
+    let names: BTreeMap<i64, Thing> = named_things(home, store)?.into_iter().collect();
     for (p, list) in lists {
         for f in list {
             let Some(t) = names.get(&f.thing) else { continue };
@@ -126,7 +132,7 @@ pub fn news(home: &Path, projects: &[Project], store: &mut Store, now: i64) -> R
 pub fn past(home: &Path, p: &Project, store: &mut Store) -> Result<Vec<(i64, i64, crate::store::Weighed)>, String> {
     let list = listed(home, p, store)?;
     let place: BTreeMap<i64, i64> = store.things()?.iter().enumerate().map(|(i, (id, _))| (*id, i as i64)).collect();
-    list.iter().map(|s| Ok((s.begun(), s.start_tokens.unwrap_or(0), store.session_things(&s.id)?.into_iter().filter_map(|(t, n)| Some((*place.get(&t)?, n))).collect()))).collect()
+    Ok(list.iter().zip(things_of(&list, store)?).map(|(s, on)| (s.begun(), s.start_tokens.unwrap_or(0), on.into_iter().filter_map(|(t, n)| Some((*place.get(&t)?, n))).collect())).collect())
 }
 
 #[cfg(test)]
@@ -146,6 +152,12 @@ mod tests {
         assert_eq!(told(&list, 1), [(2, 1600, Some(1000)), (3, 50, None)]);
         assert!(told(&list, 6).is_empty(), "nothing began since");
         assert!(told(&list, 0).is_empty(), "a project that is new itself is no news");
+    }
+
+    #[test]
+    fn a_log_that_notes_only_a_part_does_not_make_the_next_one_grow() {
+        let list = [run(1, &[(1, 7000)]), run(2, &[(1, 900)]), run(3, &[(1, 7000)])];
+        assert!(told(&list, 2).is_empty());
     }
 
     #[test]

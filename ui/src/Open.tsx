@@ -18,6 +18,7 @@ const when = (t: number) => new Date(t * 1000).toLocaleString('en', { weekday: '
 const REACH: Record<Ref['control'], [thing: string, when: string]> = {
   hooks: ['Hooks', 'at once'],
   agent: ['Subagents', 'at once'],
+  tool: ['Tools', 'from their next start'],
   skill: ['Skills', 'most likely at once'],
   plugin: ['Plugins', 'after /reload-plugins there'],
   instructions: ['Instructions', 'after /clear or /compact there'],

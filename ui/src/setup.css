@@ -7,6 +7,8 @@
 .limb .mark { position: absolute; left: 14px; top: 62px; }
 .kind h1 span { font-weight: 560; font-stretch: 100%; color: var(--soft); }
 .kind .lead { margin-top: 6px; max-width: 70ch; }
+.kind-list > header > .wt-segmented { width: fit-content; max-width: 100%; margin-top: 16px; }
+.kind-list > header > .wt-segmented + .kind-tools { margin-top: 10px; }
 .kind-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; margin-right: -122px; }
 .kind-tools .wt-search { flex: 1; min-width: 150px; max-width: 260px; }
 .kind.few .kind-list { flex: 0 0 clamp(440px, 42%, 560px); }

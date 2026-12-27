@@ -6,7 +6,7 @@ import { type Aim, GuardPage, stopsNow } from './Guard'
 import { isGuards } from './rules'
 import { KINDS, type Tab, countOf, kindOf, switchesOf } from './kinds'
 import { LimitsPage } from './Limits'
-import { type Drafts, type Feature, type Kinds, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
+import { type Drafts, type Feature, type Kinds, type Part, type Project, type Report, type SetMap, type Setup, type State, type Target, type Version, GLOBAL, countLoaded, draftsOf, forgetOne, k, labels, plural, reset, totals, visible, wayBack, withLoaded, groundOf } from './model'
 import { NewsBar, NewsPage, arrivals, told } from './News'
 import { type One, type OneState, OneBar, Scope, useOne } from './One'
 import { draftsForOne, groundForOne, projectForOne, setupForOne } from './alone'
@@ -32,7 +32,7 @@ export interface ScreenProps {
   setDrafts: (next: Drafts) => void
   select: (projectId: string) => void
   /** Opens the setup of this project at one kind. */
-  deeper: (kind: Kinds) => void
+  deeper: (kind: Kinds, part?: Part) => void
   /** Opens one item in the side panel, on any page. */
   open: (t: Target | null) => void
   set: SetMap
@@ -118,6 +118,9 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const [id, setId] = useState(() => remembered('project'))
   const [page, setPage] = useState<Page>(() => PAGES.find((p) => p === (pageFromUrl || remembered('page'))) ?? 'strike')
   const [kind, setKind] = useState<Tab>(() => kindOf(remembered('kind')).id)
+  /** One part of that kind alone, such as the built-in ones. Empty for all of them. */
+  const [part, setPart] = useState(() => remembered('part') as Part | '')
+  const choosePart = (next: Part | '') => { remember('part', next); setPart(next) }
   const [history, setHistory] = useState<Drafts[]>(() => [draftsOf(report.drafts)])
   /** First the work itself, then reading how things are now. A second press must wait for both. */
   const [step, setStep] = useState<'work' | 'read' | null>(null)
@@ -158,7 +161,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
   const canOne = page === 'strike' || page === 'limits' || page === 'guard' || (page === 'setup' && kind !== 'session')
   const inOne = one.id !== null && canOne
   const open = (next: Page) => { remember('page', next); setPage(next); setTarget(null) }
-  const openKind = (next: string) => { const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
+  const openKind = (next: string, only: Part | '' = '') => { choosePart(only); const to = kindOf(next).id; remember('kind', to); setKind(to); open('setup') }
 
   /** Shown at once, saved right behind it, in order. If saving fails the screen goes back to what is saved. */
   const save = (next: Drafts, steps: Drafts[]) => {
@@ -312,7 +315,7 @@ function Frame({ report, again, scanning, failed }: { report: Report; again: () 
         <div className="stage">
           {page === 'strike' && <Startup {...screen} />}
           {page === 'grid' && <Grid {...screen} visit={(p) => { select(p); open('strike') }} />}
-          {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} sheet={sheet} />}
+          {page === 'setup' && <SetupPage key={kind} {...screen} kind={kindOf(kind)} part={part} setPart={choosePart} sheet={sheet} />}
           {page === 'limits' && <LimitsPage key={`${project.id}.${one.id ?? ''}`} {...screen} />}
           {page === 'advice' && <AdvicePage {...all} busy={busy} />}
           {page === 'guard' && <GuardPage key={`${project.id}.${one.id ?? ''}`} {...screen} guard={guard} aim={aim} aimed={aimed} />}

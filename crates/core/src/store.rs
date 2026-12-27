@@ -214,6 +214,21 @@ CREATE TABLE resources_new (
 INSERT INTO resources_new SELECT id, control, key FROM resources;
 DROP TABLE resources;
 ALTER TABLE resources_new RENAME TO resources;
+", "
+-- Claude Code's own tools, and the tools of a server that only a rule can block.
+CREATE TABLE resources_new (
+  id INTEGER PRIMARY KEY,
+  control TEXT NOT NULL CHECK (control IN ('skill','plugin','server','mcpjson','instructions','memory','hooks','agent','tool','limit','guard','hook','job')),
+  key TEXT NOT NULL,                     -- the exact name Claude Code uses, or the system for a job
+  UNIQUE (control, key)
+) STRICT;
+INSERT INTO resources_new SELECT id, control, key FROM resources;
+DROP TABLE resources;
+ALTER TABLE resources_new RENAME TO resources;
+-- A token turned out to be 2.65 characters of text and not 4. Logs that are still there are read once more, now with
+-- their tools; what is only known from here is corrected in place, so nothing seems to have grown.
+UPDATE session_things SET tokens = CAST(round(tokens * 4 / 2.65) AS INTEGER);
+UPDATE sessions SET weighed = 0;
 "];
 
 pub struct Store {

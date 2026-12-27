@@ -44,12 +44,17 @@ cargo run --release -- scan    # the same numbers in the terminal
 python3 scripts/smoke.py        # checks what is built against an invented home folder
 python3 scripts/smoke_guard.py  # the same for the usage guard
 python3 scripts/guard_with_claude.py  # the guard with your real Claude Code and an invented model; costs nothing
+python3 scripts/tools_with_claude.py  # that a tool you switch off really stays out of the start; costs nothing
 ```
 
 ## What is measured and what is estimated
 
-- The startup total of a session is the real number Claude Code recorded.
-- The size of each part is estimated from its length.
+- The startup total of a session is the real number Claude Code recorded. A project shows the session you began last. One that a
+  script began counts only where there is no other, because it loads less on purpose.
+- The size of each part is estimated from its length: 2.65 characters to a token for text, 3.2 for what defines a tool, 1.9 for bare
+  tool names. These come from 934 real sessions; for most models the sum was within 1% of the real number in 9 of 10.
+- Newer versions of Claude Code note which tools they sent, so each one has a name and a size here. Where a session ran on an older
+  version, they are one line together, "Not named in the log".
 - "No use found" is only said where at least 10 of a project's last 40 sessions loaded a thing and none used it.
   Sessions run by helpers are not read.
 
@@ -57,6 +62,9 @@ python3 scripts/guard_with_claude.py  # the guard with your real Claude Code and
 
 Everything stays on your computer and the app itself makes no network requests. To show which sessions are open
 it asks the Claude Code installed on your computer (`claude agents --json`).
+
+The Claude app gives some connectors to a session under a long id. Their names are in the app's own files about its sessions
+(`claude-code-sessions`), so those are opened for the id and the name of each connector, and nothing else in them is kept or shown.
 
 **Two things can leave your computer, and both are yours to start.** One is the look at your weekly usage: it is off, and then the
 app only reads the number Claude Code already keeps here. If you switch it on, or press "Look it up now", the app runs `claude -p "/usage"`. Claude Code then

@@ -1,4 +1,4 @@
-export type Kind = 'connector' | 'mcp' | 'skill' | 'agent' | 'instructions' | 'memory' | 'hook' | 'system'
+export type Kind = 'connector' | 'mcp' | 'skill' | 'agent' | 'instructions' | 'memory' | 'hook' | 'tool' | 'system'
 /** `rest` is the measured start minus everything the session log lists. It is never called fixed. */
 export type Scope = 'fixed' | 'global' | 'project' | 'rest'
 export type When = 'startup' | 'message' | 'tool'
@@ -7,7 +7,7 @@ export type When = 'startup' | 'message' | 'tool'
 export type Named = 'inherit' | 'on' | 'name' | 'manual' | 'off' | 'other'
 /** A limit is set to a value instead: `=150000` or `=haiku`. `other` is one written by hand that is no known value. */
 export type State = Named | `=${string}`
-export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent' | 'limit' | 'guard' | 'hook' | 'job'
+export type Control = 'skill' | 'plugin' | 'server' | 'mcpjson' | 'instructions' | 'memory' | 'hooks' | 'agent' | 'tool' | 'limit' | 'guard' | 'hook' | 'job'
 export interface Ref { control: Control; key: string }
 export interface Switch extends Ref { own: State; inherited: State; shared: boolean; choices: State[] }
 export const refId = (r: Ref) => `${r.control}:${r.key}`
@@ -17,7 +17,7 @@ export type Drafts = Readonly<Record<string, Readonly<Record<string, State>>>>
 export const GLOBAL = ''
 
 /** What is blocked above stays blocked: these lists only add up. */
-export const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent']
+export const ADDITIVE: readonly Control[] = ['server', 'mcpjson', 'instructions', 'agent', 'tool']
 
 /** What Claude Code does where nobody set anything. */
 export const unset = (c: Control): State => (c === 'limit' ? 'inherit' : ['plugin', 'guard', 'hook', 'job'].includes(c) ? 'off' : 'on')
@@ -51,8 +51,11 @@ export function flipOne(drafts: Drafts, setup: string, s: Switch, on: boolean): 
   return pick(drafts, setup, s, loads(above(s, setup, drafts)) && s.choices.includes('inherit') ? 'inherit' : s.choices.includes('on') ? 'on' : 'inherit')
 }
 
+/** Characters of ordinary text in one token, as measured over real sessions. The engine counts with the same number. */
+const PER_TOKEN = 2.65
+export const tokensOf = (chars: number) => chars / PER_TOKEN
 /** Tokens at the start in a given state. A name alone costs about its own length. */
-export const cost = (tokens: number, name: string, s: State) => (!loads(s) ? 0 : s === 'name' ? Math.min(tokens, Math.ceil((name.length + 3) / 4)) : tokens)
+export const cost = (tokens: number, name: string, s: State) => (!loads(s) ? 0 : s === 'name' ? Math.min(tokens, Math.ceil(tokensOf(name.length + 3))) : tokens)
 
 export interface Item {
   id: string
@@ -83,6 +86,8 @@ export interface Project {
   version: string | null
   start_tokens: number
   unexplained_tokens: number
+  /** The log of the session names Claude Code's own tools. Older versions of Claude Code did not write them down. */
+  tools_known?: boolean
   use_sessions: number
   items: Item[]
   timeline: Pulse[]
@@ -91,7 +96,7 @@ export interface Project {
 }
 export interface Feature { id: string; name: string; edition: 'free' | 'team'; built: boolean }
 export interface Draft extends Ref { setup: string; state: State }
-export interface Report { generated: number; projects: Project[]; features: Feature[]; drafts: Draft[]; versions: Version[]; set: SetMap; /** The version the person is at; 0 is before the first. */ here: number; next: number | null }
+export interface Report { generated: number; /** The names of connectors that sessions only know by an id. */ names: Record<string, string>; projects: Project[]; features: Feature[]; drafts: Draft[]; versions: Version[]; set: SetMap; /** The version the person is at; 0 is before the first. */ here: number; next: number | null }
 
 /** What each setup sets itself, by project id ('' is global). */
 export type SetMap = Record<string, (Ref & { state: State })[]>
@@ -286,10 +291,18 @@ export const FAMILY_LABEL: Record<Family, string> = {
   hooks: 'Hooks',
   core: 'Claude Code itself',
 }
-export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Fixed', rest: 'Not named in the log' }
+export const SCOPE_LABEL: Record<Scope, string> = { global: 'Global', project: 'This project', fixed: 'Has to stay', rest: 'Sent with your first message' }
+
+/** What Claude Code's own tools are for, in words a person can decide by. A tool that is not here only shows its name. */
+export const TOOL_SAYS: Readonly<Record<string, string>> = {
+  Agent: 'Starts subagents. Without it there are none.', Workflow: 'Many subagents from one script', AskUserQuestion: 'Questions with answers to click', ScheduleWakeup: 'Wakes itself later, for /loop',
+  ReportFindings: 'Code review results as a list', ListAgents: 'Finds your other open sessions', Artifact: 'Publishes pages on claude.ai', SendUserFile: 'Hands you a file in the app', SendFeedback: 'Drafts feedback about Claude Code',
+  SuggestPluginInstall: 'Suggests plugins', SearchPlugins: 'Looks for plugins', SuggestSkills: 'Suggests skills', Grep: 'Searches in files', Glob: 'Finds files by name', WebSearch: 'Searches the web', WebFetch: 'Reads web pages', Yield: 'Waits for what runs in the background',
+  Bash: 'Runs commands', PowerShell: 'Runs commands', Read: 'Reads files', Edit: 'Changes files', Write: 'Writes files',
+}
 
 const familyOf = (i: Item): Family => {
-  if (i.scope === 'fixed') return 'core'
+  if (i.scope === 'fixed' || i.kind === 'tool') return 'core'
   if (i.kind === 'connector' || i.kind === 'mcp') return 'tools'
   if (i.kind === 'skill' || i.kind === 'agent') return 'skills'
   if (i.kind === 'hook') return 'hooks'
@@ -314,13 +327,26 @@ export interface Source {
   used: number | null
 }
 
+/** Where a thing comes from. Every list can show one of these alone. */
+export type Part = 'project' | 'global' | 'builtin' | 'account' | 'app'
+export function partOf(x: Pick<Item, 'scope' | 'builtin' | 'name' | 'switch'> & { kind: Kind | Kinds }): Part {
+  if (x.scope === 'project') return 'project'
+  if (x.builtin) return 'builtin'
+  if (x.kind === 'connector') return 'account'
+  // No file on this computer names these: the Claude app, an editor or a plugin brings them along at the start.
+  if (x.kind === 'mcp' ? !x.switch || x.switch.control === 'tool' : (x.kind === 'skill' || x.kind === 'agent') && !x.switch && x.name.includes(':')) return 'app'
+  return 'global'
+}
+/** The name of such a part. What a person presses and what then opens are called the same. */
+export function partName(many: string, part: Part): string {
+  const first = many[0]!.toUpperCase() + many.slice(1)
+  return { project: `This project's ${many}`, global: `Your global ${many}`, builtin: `Built-in ${many}`, account: `${first} of your account`, app: `${first} from an app` }[part]
+}
+
 const bundle = (i: Item): [string, string] => {
-  if (i.scope === 'fixed') return ['fixed', FAMILY_LABEL.core]
+  if (i.scope === 'fixed') return [i.id, i.name]
   if (i.switch?.control === 'plugin') return [`plugin:${i.switch.key}`, `${i.switch.key.split('@')[0]} (plugin)`]
-  if (i.kind === 'skill' && i.builtin) return ['skills:builtin', 'Built-in skills']
-  if (i.kind === 'agent' && i.builtin) return ['agents:builtin', 'Built-in subagents']
-  if (i.kind === 'skill') return [`skills:${i.scope}`, i.scope === 'global' ? 'Your global skills' : "This project's skills"]
-  if (i.kind === 'agent') return [`agents:${i.scope}`, i.scope === 'global' ? 'Your global subagents' : "This project's subagents"]
+  if (i.kind === 'skill' || i.kind === 'agent') return [`${i.kind}s:${partOf(i)}`, partName(i.kind === 'skill' ? 'skills' : 'subagents', partOf(i))]
   return [i.id, readable(i.name)]
 }
 
@@ -329,8 +355,11 @@ export const locked = (s: { scope: Scope }) => s.scope === 'fixed' || s.scope ==
 /** Claude Code offers no switch for this, for example a server the Claude app adds. */
 export const noSwitch = (s: Source) => !s.items.some((i) => i.switch && i.switch.choices.length > 0)
 
-/** A connector with no name is recorded under a long id. */
-export const readable = (name: string) => (/^[0-9a-f]{8}[-_ ][0-9a-f]{4}/.test(name) ? `Unnamed connector (${name.slice(0, 8)})` : name)
+/** The Claude app gives some connectors to a session under a long id. Their names come with the report. */
+let named: Report['names'] = {}
+export const learnNames = (r: Report): Report => { named = r.names; return r }
+/** The last way out is for what only old sessions had, and no file on this computer names any more. */
+export const readable = (name: string) => (/^[0-9a-f]{8}[-_ ][0-9a-f]{4}/.test(name) ? named[name.replace(/[_ ]/g, '-')] ?? `Connector no longer listed (${name.slice(0, 8)})` : name)
 
 const cache = new WeakMap<Project, Source[]>()
 
@@ -359,7 +388,7 @@ export function sourcesOf(p: Project): Source[] {
 /** Hook tokens in context after each step. They pile up until Claude Code compacts the session. */
 export function hookLevels(p: Project): number[] {
   const out = Array.from({ length: TIMELINE_STEPS }, () => 0)
-  for (const x of p.timeline) if (x.when !== 'startup') out[x.at]! += x.chars / 4
+  for (const x of p.timeline) if (x.when !== 'startup') out[x.at]! += tokensOf(x.chars)
   let level = 0
   return out.map((added, i) => (level = (p.compactions.includes(i) ? 0 : level) + added))
 }
@@ -411,8 +440,8 @@ export function totals(p: Project, d: Drafts): Totals {
 
 /** Loaded in fewer sessions than this, a thing had no real chance to be used, so nothing is said against it. */
 export const ENOUGH = 10
-/** A connector or server nobody was seen to use, though enough sessions loaded it. Only tools: for the rest, use cannot be observed. */
-export const unusedTool = (s: Source) => s.family === 'tools' && s.used === 0 && !noSwitch(s) && loadedIn(s) >= ENOUGH
+/** A connector, server or built-in tool nobody was seen to use, though enough sessions loaded it. For the rest, use cannot be observed. */
+export const unusedTool = (s: Source) => (s.family === 'tools' || s.items[0]?.kind === 'tool') && s.used === 0 && !noSwitch(s) && loadedIn(s) >= ENOUGH
 export const loadedIn = (s: Source) => Math.max(0, ...s.items.map((i) => i.loaded ?? 0))
 export const idle = (p: Project) => startupSources(p).filter(unusedTool)
 /** What may be said of a thing without a use, by the number of sessions that loaded it. */
@@ -447,7 +476,7 @@ export const sum = (xs: readonly Source[]) => xs.reduce((n, s) => n + s.tokens, 
 export const k = (n: number): string => n >= 999_500 ? `${(n / 1e6).toFixed(1).replace('.0', '')}M` : (n >= 1000 ? `${(n / 1000).toFixed(n >= 99_950 ? 0 : 1).replace('.0', '')}k` : String(Math.round(n)))
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 
-export type Kinds = 'skill' | 'agent' | 'plugin' | 'connector' | 'mcp' | 'instructions' | 'memory' | 'hook'
+export type Kinds = 'skill' | 'agent' | 'plugin' | 'connector' | 'mcp' | 'tool' | 'instructions' | 'memory' | 'hook'
 export interface Entry {
   kind: Kinds
   scope: 'global' | 'project'
@@ -517,6 +546,7 @@ export function refName(r: Ref): string {
   // The script says more than the program that runs it.
   if (r.control === 'hook') return (r.key.split(/\s+/).find((w) => /\.\w+["']?$/.test(w)) ?? r.key).replace(/["']/g, '').split('/').at(-1)!
   if (r.control === 'job') return `Background job ${r.key.split('.').at(-1)}`
+  if (r.control === 'tool' && r.key.startsWith('mcp__')) return readable(r.key.slice(5).replace(/^claude_ai_/, '').replace(/_+/g, ' '))
   return r.key.replace(/^claude\.ai /, '').replace(/ MCP$/, '')
 }
 const STATE_LABEL: Record<Named, string> = { inherit: 'Not set here', on: 'On', name: 'Name only', manual: 'Only when you type it', off: 'Off', other: 'Set by hand' }
